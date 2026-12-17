@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>智载空间 · 配载工作台</title><link rel="stylesheet" href="style.css"><script type="module" src="desk.js"></script></head>
+<body>
+<header><div class="brand"><span class="cube">◈</span> 智载空间</div><span class="section">配载工作台</span><span class="version">本地工作区　/　v0.1</span></header>
+<main>
+<div class="top"><div><small>发车前复核</small><h1 id="name">三站配送试卸</h1></div>
+<div class="tools"><button id="open">导入与编辑</button><button class="primary" id="save" disabled>确认并下载清单 ↓</button></div></div>
+<div id="message" role="status"></div>
+<div class="workspace">
+<section class="viewer">
+<div class="bar"><strong>车厢预演</strong><div class="tools"><button id="view">俯视</button><button id="reset">重置视角</button></div></div>
+<div class="scene"><canvas aria-label="三维车厢，拖动旋转，滚轮缩放"></canvas><div id="legend"></div><span class="tip">拖动旋转 · 滚轮缩放</span></div>
+<div class="foot"><span id="dimensions"></span><span id="mass"></span></div>
+<div class="play"><div class="bar"><strong>逐站试卸</strong><select id="station" aria-label="跳至门店"></select></div>
+<div id="action"></div>
+<div class="tools"><button id="back">上一步</button><input id="step" aria-label="回放进度" type="range" min="0" value="0"><button id="forward">下一步</button></div></div>
+</section>
+<aside><h2>方案对比</h2><p id="method"></p><div id="options"></div>
+<div class="details"><h2>装车顺序</h2><small>从车厢前壁到尾门</small><div id="lanes"></div><p id="risk"></p></div>
+</aside></div>
+<footer>单层独立通道 · 按原位放回 · 偏移量相对车厢中点。发车前另行核验轴荷与货物固定。</footer>
+</main>
+<dialog id="editor"><form id="form"><div class="bar"><h2>订单与车厢</h2><button type="button" id="cancel">关闭</button></div>
+<div class="tools samples"><button type="button" id="sample">六箱算例</button><button type="button" id="multi">双通道样例</button><a href="route.csv" download>下载 CSV 模板</a></div>
+<div id="fields"></div>
+<label for="data">货箱明细（每条通道按从里到外排列）</label>
+<textarea id="data" spellcheck="false" rows="10"></textarea>
+<input aria-label="选择本地 CSV" id="file" type="file" accept=".csv">
+<p>UTF-8 CSV，限 60 箱。使用正整数，箱号以字母或数字开头，可含短横线和下划线。各通道等宽，导入文件后请核对上方车厢参数。</p>
+<div id="error" role="alert"></div><button class="primary" id="submit">检查订单并预演</button></form></dialog>
+</body></html>
