@@ -48,4 +48,6 @@ input[type=number],textarea{display:block;width:100%;padding:8px;border:1px soli
 a,#message{color:var(--blue)}
 #error,#message{font-size:14px;margin-top:8px;overflow-wrap:anywhere}
 #error{color:#ad3d20;margin-bottom:10px}
+#message label{display:inline-flex;align-items:center;flex-wrap:wrap;gap:8px;margin-right:12px}
+#saved-plan-id{width:min(100%,35em);padding:6px 8px;font-family:Consolas,monospace;border:1px solid var(--line);border-radius:5px;background:white;color:#153146}
 @media(max-width:960px){.workspace{grid-template-columns:1fr}.top,.samples,.foot{flex-wrap:wrap}.section{display:none}#fields{grid-template-columns:repeat(3,1fr)}.tools{gap:6px}header{padding-inline:15px}.version{font-size:11px}button{padding:8px 10px}.bar,.play{padding-inline:13px}h1{font-size:23px}}
