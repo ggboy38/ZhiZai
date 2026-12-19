@@ -11,3 +11,11 @@ __pycache__/
 .vscode/
 dist/
 local-data/
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+*.csproj
+*.sln
+unity/dist/

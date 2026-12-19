@@ -17,7 +17,7 @@ from pydantic import Field
 
 from app.planning import Order, StrictModel, analyze
 
-app = FastAPI(title="智载空间", version="0.1.0")
+app = FastAPI(title="智载空间", version="0.2.0")
 ROOT = Path(__file__).resolve().parents[1]
 
 

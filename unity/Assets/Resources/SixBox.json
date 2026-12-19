@@ -1,0 +1,186 @@
+{
+  "version": "0.2.0",
+  "order": {
+    "length": 300,
+    "width": 80,
+    "height": 80,
+    "capacity": 200,
+    "lanes": 1,
+    "boxes": [
+      {
+        "code": "E",
+        "stop": 3,
+        "kg": 10,
+        "length": 50,
+        "width": 80,
+        "height": 80,
+        "lane": 1
+      },
+      {
+        "code": "F",
+        "stop": 3,
+        "kg": 5,
+        "length": 50,
+        "width": 80,
+        "height": 80,
+        "lane": 1
+      },
+      {
+        "code": "C",
+        "stop": 2,
+        "kg": 20,
+        "length": 50,
+        "width": 80,
+        "height": 80,
+        "lane": 1
+      },
+      {
+        "code": "D",
+        "stop": 2,
+        "kg": 15,
+        "length": 50,
+        "width": 80,
+        "height": 80,
+        "lane": 1
+      },
+      {
+        "code": "A",
+        "stop": 1,
+        "kg": 30,
+        "length": 50,
+        "width": 80,
+        "height": 80,
+        "lane": 1
+      },
+      {
+        "code": "B",
+        "stop": 1,
+        "kg": 20,
+        "length": 50,
+        "width": 80,
+        "height": 80,
+        "lane": 1
+      }
+    ]
+  },
+  "choice": 2,
+  "plan": {
+    "boxes": [
+      {
+        "code": "E",
+        "stop": 3,
+        "kg": 10,
+        "length": 50,
+        "width": 80,
+        "height": 80,
+        "lane": 1,
+        "x": 0
+      },
+      {
+        "code": "C",
+        "stop": 2,
+        "kg": 20,
+        "length": 50,
+        "width": 80,
+        "height": 80,
+        "lane": 1,
+        "x": 50
+      },
+      {
+        "code": "D",
+        "stop": 2,
+        "kg": 15,
+        "length": 50,
+        "width": 80,
+        "height": 80,
+        "lane": 1,
+        "x": 100
+      },
+      {
+        "code": "F",
+        "stop": 3,
+        "kg": 5,
+        "length": 50,
+        "width": 80,
+        "height": 80,
+        "lane": 1,
+        "x": 150
+      },
+      {
+        "code": "A",
+        "stop": 1,
+        "kg": 30,
+        "length": 50,
+        "width": 80,
+        "height": 80,
+        "lane": 1,
+        "x": 200
+      },
+      {
+        "code": "B",
+        "stop": 1,
+        "kg": 20,
+        "length": 50,
+        "width": 80,
+        "height": 80,
+        "lane": 1,
+        "x": 250
+      }
+    ],
+    "events": [
+      {
+        "stop": 1,
+        "lane": 1,
+        "code": "B",
+        "action": "卸货"
+      },
+      {
+        "stop": 1,
+        "lane": 1,
+        "code": "A",
+        "action": "卸货"
+      },
+      {
+        "stop": 2,
+        "lane": 1,
+        "code": "F",
+        "action": "暂移"
+      },
+      {
+        "stop": 2,
+        "lane": 1,
+        "code": "D",
+        "action": "卸货"
+      },
+      {
+        "stop": 2,
+        "lane": 1,
+        "code": "C",
+        "action": "卸货"
+      },
+      {
+        "stop": 2,
+        "lane": 1,
+        "code": "F",
+        "action": "放回"
+      },
+      {
+        "stop": 3,
+        "lane": 1,
+        "code": "F",
+        "action": "卸货"
+      },
+      {
+        "stop": 3,
+        "lane": 1,
+        "code": "E",
+        "action": "卸货"
+      }
+    ],
+    "kg": 100,
+    "utilization": 100.0,
+    "center": 167.5,
+    "offset": 17.5,
+    "moves": 1
+  }
+}
