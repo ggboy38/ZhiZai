@@ -1,10 +1,15 @@
 using System;
 using System.IO;
 using UnityEditor;
+#if UNITY_ANDROID
+using System.Xml;
+using UnityEditor.Android;
+#endif
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering;
 using ZhiZai;
 
 public static class ZhiZaiBuild
@@ -47,13 +52,22 @@ public static class ZhiZaiBuild
     [MenuItem("ZhiZai/Build PICO Development APK")]
     public static void Pico()
     {
-        if (!File.Exists("Assets/XR/Settings/XRSettingsPerBuildTarget.asset"))
+        var loaderSettings = AssetDatabase.LoadAssetAtPath<ScriptableObject>(
+            "Assets/XR/Settings/XRSettingsPerBuildTarget.asset");
+        var picoSettings = AssetDatabase.LoadAssetAtPath<ScriptableObject>(
+            "Assets/XR/Settings/PXR_Settings.asset");
+        if (!loaderSettings || !picoSettings)
             throw new BuildFailedException("Stage the PICO SDK and Android loader first. See docs/v0.2.md.");
+        EditorBuildSettings.AddConfigObject("com.unity.xr.management.loader_settings", loaderSettings, true);
+        EditorBuildSettings.AddConfigObject("Unity.XR.PXR.Settings", picoSettings, true);
+        AssetDatabase.SaveAssets();
         PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
         PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.zhizai.rehearsal");
         PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
         PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel29;
         PlayerSettings.Android.forceInternetPermission = true;
+        PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
+        PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.OpenGLES3 });
         // Development APK targets a trusted LAN. A deployed service must use HTTPS.
         PlayerSettings.insecureHttpOption = InsecureHttpOption.DevelopmentOnly;
         EditorUserBuildSettings.exportAsGoogleAndroidProject =
@@ -100,3 +114,25 @@ public static class ZhiZaiBuild
         Debug.Log("ZHIZAI_REPLAY_OK stop 2 / F remove and restore / full reset");
     }
 }
+
+#if UNITY_ANDROID
+public sealed class PICODevelopmentManifest : IPostGenerateGradleAndroidProject
+{
+    public int callbackOrder => 1000;
+
+    public void OnPostGenerateGradleAndroidProject(string path)
+    {
+        if (PlayerSettings.insecureHttpOption != InsecureHttpOption.DevelopmentOnly ||
+            PlayerSettings.GetApplicationIdentifier(NamedBuildTarget.Android) != "com.zhizai.rehearsal")
+            return;
+        const string android = "http://schemas.android.com/apk/res/android";
+        string file = Path.Combine(path, "src/main/AndroidManifest.xml");
+        var manifest = new XmlDocument();
+        manifest.Load(file);
+        var app = manifest.DocumentElement.SelectSingleNode("application") as XmlElement;
+        if (app == null) throw new BuildFailedException("Android manifest has no application element.");
+        app.SetAttribute("usesCleartextTraffic", android, "true");
+        manifest.Save(file);
+    }
+}
+#endif
