@@ -143,7 +143,14 @@ el("save").onclick=async()=>{
     const link=document.createElement("a");
     link.href="/api/plans/"+id+"/manifest.csv";
     link.textContent="重新下载 CSV";
-    el("message").replaceChildren("已保存 "+id.slice(0,10)+"　",link);
+    const code = document.createElement("input");
+    Object.assign(code, {id: "saved-plan-id", readOnly: true, value: id});
+    code.setAttribute("aria-label", "Unity 方案编号");
+    code.onclick = () => code.select();
+    const label = document.createElement("label");
+    label.textContent = "Unity 方案编号";
+    label.append(code);
+    el("message").replaceChildren(label, link);
     link.click();
   }catch(err){el("message").textContent="保存失败，请重试。"+err.message;}
   finally{saving=false;el("save").disabled=false;}
