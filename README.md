@@ -1,5 +1,7 @@
 # 智载空间 v0.4.1
 
+[开发交接与未验证项](AGENTS.md) · [PICO 真机验收记录](docs/pico-真机验收记录.md) · [装车清单与导入规则](docs/清单字段说明.md)
+
 ## 机器人装载仿真
 
 Windows 默认仍进入配载工作台。点 **ROBOT LAB** 进入双箱单元，或用 `ZhiZai.exe -robot` 直接打开。点 **AUTO** 执行标准任务。点 **RESET → SCENE → AUTO** 在挡板前验证停机，**TAKE** 后可用六自由度手柄或键盘接管。**TEACH** 从初始位录制，放稳全部货箱后自动保存，**PLAY** 复验，**SYNC** 上传。

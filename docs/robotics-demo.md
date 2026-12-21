@@ -45,7 +45,7 @@ uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8765
 
 ```powershell
 uv run --locked pytest -q
-uv run --locked ruff check app tests learning checks/unity_smoke.py start.py
+uv run --locked ruff check app tests learning checks tools/blender_cell.py start.py
 node --check web/robot.js
 uv run --locked --with playwright==1.56.0 python -m playwright install chromium
 uv run --locked --with playwright==1.56.0 python checks/browser_smoke.py
