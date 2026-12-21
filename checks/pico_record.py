@@ -113,19 +113,35 @@ def unique_fields(pairs):
 
 
 def main(argv):
+    usage = "用法: python -m checks.pico_record <记录.json 或 --template> [--apk <安装包.apk>]"
+    if argv[1:] in (["-h"], ["--help"]):
+        print(usage)
+        print("--template 生成空白 JSON。--apk 计算或核对本地安装包摘要。")
+        return 0
     if len(argv) != 2 and not (len(argv) == 4 and argv[2] == "--apk"):
-        print("用法: python -m checks.pico_record <记录.json> [--apk <安装包.apk>]")
+        print(usage)
         return 2
     try:
+        digest = ""
+        if len(argv) == 4:
+            with Path(argv[3]).open("rb") as apk:
+                digest = hashlib.file_digest(apk, "sha256").hexdigest()
+        if argv[1] == "--template":
+            template = dict.fromkeys(REQUIRED_TOP, "")
+            template.update(
+                device_model="PICO Neo3",
+                apk_sha256=digest,
+                minutes=None,
+                checks={key: {"pass": None} for key in CHECKS},
+            )
+            print(json.dumps(template, indent=2))
+            return 0
         record = json.loads(
             Path(argv[1]).read_text(encoding="utf-8-sig"), object_pairs_hook=unique_fields
         )
         errors = validate(record)
-        if not errors and len(argv) == 4:
-            with Path(argv[3]).open("rb") as apk:
-                digest = hashlib.file_digest(apk, "sha256").hexdigest()
-            if digest != record["apk_sha256"]:
-                errors.append("apk_sha256 与指定安装包不一致")
+        if not errors and digest and digest != record["apk_sha256"]:
+            errors.append("apk_sha256 与指定安装包不一致")
     except (OSError, ValueError) as exc:
         print("无法读取记录或安装包", exc, file=sys.stderr)
         return 2

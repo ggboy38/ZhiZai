@@ -128,8 +128,21 @@ def test_cli_invalid_input(tmp_path):
         assert main(command) == 1
 
 
-def test_blank_template_cannot_certify_any_checks():
+def test_blank_template_cannot_certify_any_checks(capsys):
     doc = Path(__file__).resolve().parents[1] / "docs/pico-真机验收记录.md"
     template = json.loads(doc.read_text(encoding="utf-8").split("```json")[1].split("```")[0])
     assert template["checks"] == {key: {"pass": None} for key in CHECKS}
     assert validate(template)
+    assert main(["pico_record", "--template"]) == 0
+    assert json.loads(capsys.readouterr().out) == template
+
+
+def test_help_and_prefilled_digest(tmp_path, capsys):
+    assert main(["pico_record", "--help"]) == 0
+    assert "--template" in capsys.readouterr().out
+    apk = tmp_path / "app.apk"
+    apk.write_bytes(b"fixture")
+    assert main(["pico_record", "--template", "--apk", str(apk)]) == 0
+    draft = json.loads(capsys.readouterr().out)
+    assert draft["apk_sha256"] == hashlib.sha256(apk.read_bytes()).hexdigest()
+    assert all(check["pass"] is None for check in draft["checks"].values())

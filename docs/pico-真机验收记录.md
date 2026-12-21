@@ -14,10 +14,15 @@
 $apk = "../交付/ZhiZai-v0.4.1-PICO-dev.apk"
 (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
 adb install -r $apk
+New-Item -ItemType Directory -Force local-data | Out-Null
+if (!(Test-Path local-data/pico-record.json)) {
+    uv run --locked python -m checks.pico_record --template --apk $apk | Set-Content -Encoding utf8 local-data/pico-record.json
+}
+# 实测后填写记录，再执行校验
 uv run --locked python -m checks.pico_record local-data/pico-record.json --apk $apk
 ```
 
-将下方模板另存为 `local-data/pico-record.json`。实测后逐项将 null 改为 true 或 false。系统版本填三段数字，额外的固件构建号写入 notes。没有本地安装包时可省略 `--apk` 及路径，该模式只检查记录。
+上方命令保留已有文件。也可将下方模板另存为 `local-data/pico-record.json`。实测后逐项将 null 改为 true 或 false。系统版本填三段数字，额外的固件构建号写入 notes。没有本地安装包时可省略 `--apk` 及路径，该模式只检查记录。
 
 | 退出码 | 含义 |
 |---|---|
