@@ -25,7 +25,7 @@ with TemporaryDirectory() as tmp:
             except OSError:
                 time.sleep(0.2)
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
+            browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_EXE"))
             page = browser.new_page()
             page.goto("http://127.0.0.1:8873/")
             expect(page.locator(".choice")).to_have_count(2)
@@ -48,6 +48,14 @@ with TemporaryDirectory() as tmp:
                 rows = list(csv.reader(stream))
             assert [r[3] for r in rows[1:]] == list("ECDFAB")
             assert rows[1][0] == page.locator("#saved-plan-id").input_value()
+            page.click("a[href^='robot.html?plan=']")
+            page.click("#create")
+            expect(page.locator("#note")).to_contain_text("UNREACHABLE_TARGET")
+            page.select_option("#layout", "guard")
+            page.click("#sample")
+            expect(page.locator("#summary")).to_contain_text("P02")
+            expect(page.locator("#summary")).to_contain_text("460, 60, 400")
+            expect(page.locator("#records")).to_contain_text("尚未上传")
             browser.close()
     finally:
         server.terminate()

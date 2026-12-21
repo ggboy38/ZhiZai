@@ -1,0 +1,210 @@
+using System;
+using System.Linq;
+using UnityEngine;
+
+namespace ZhiZai.Robotics
+{
+    [Serializable] public sealed class CellConfig
+    {
+        public string version;
+        public float[] origin,feed,barrier,barrierSize;
+        public float pitch,travel;
+        public int maxKg;
+        public static Vector3 V(float[] a) => new Vector3(a[0],a[1],a[2]);
+        public static CellConfig Read() =>
+            JsonUtility.FromJson<CellConfig>(Resources.Load<TextAsset>("Cell").text);
+    }
+
+    public sealed class Parcel
+    {
+        public string code;
+        public Vector3 size, start, goal;
+        public Pose pose;
+        public Vector3 Contact(bool target) => (target ? goal : start) + size.y*.5f*Vector3.up;
+        public static Vector3 Local(PlanOrder order, PlanBox box) => new Vector3(
+            ((box.lane-.5f)*order.width/order.lanes-order.width*.5f)*.01f,
+            box.height*.005f,(box.x+.5f*box.length)*.01f);
+
+        public Bounds Envelope(Pose p)
+        {
+            Vector3 Abs(Vector3 v) => new Vector3(Mathf.Abs(v.x),Mathf.Abs(v.y),Mathf.Abs(v.z));
+            return new Bounds(p.position,Abs(p.rotation*Vector3.right)*size.x+
+                Abs(p.rotation*Vector3.up)*size.y+Abs(p.rotation*Vector3.forward)*size.z);
+        }
+    }
+
+    public sealed class Cell
+    {
+        public readonly CellConfig config;
+        public readonly Parcel[] items;
+        public readonly bool guarded;
+        public readonly Bounds fence;
+        public readonly string layout;
+        public readonly float lateral;
+        public int index {get; private set;}
+        public bool holding {get; private set;}
+        public int settling {get; private set;}
+        public float[] joints {get; private set;}
+        public Pose tool => Arm.FK(joints);
+        public bool done => index==items.Length;
+        public Parcel current => done ? null : items[index];
+        public float distance {get; private set;}
+        Pose relative;
+        readonly Vector3[] chain = new Vector3[6];
+        static readonly Bounds Pedestal = new Bounds(Vector3.up*.115f,new Vector3(.13f,.23f,.13f));
+
+        public Cell(PlanSnapshot plan, string scene)
+        {
+            _ = new Replay(plan);
+            config=CellConfig.Read();
+            layout=scene;
+            guarded=scene=="guard";
+            lateral=scene=="east" ? .035f : scene=="west" ? -.035f : 0;
+            if (!guarded && scene!="plain" && scene!="east" && scene!="west")
+                throw new ArgumentException("UNKNOWN_LAYOUT");
+            fence=new Bounds(CellConfig.V(config.barrier),CellConfig.V(config.barrierSize));
+            var boxes=plan.plan.boxes.OrderBy(b=>b.lane).ThenBy(b=>b.x).ToArray();
+            if (boxes.Length>2 || boxes.Select(b=>b.lane).Distinct().Count()!=boxes.Length)
+                throw new ArgumentException("UNREACHABLE_TARGET: ONE SLOT PER LANE, MAX TWO");
+            items=new Parcel[boxes.Length];
+            for (int i=0;i<boxes.Length;i++)
+            {
+                var b=boxes[i];
+                var size=.01f*new Vector3(b.width,b.height,b.length);
+                var box=new Parcel {code=b.code,size=size,goal=CellConfig.V(config.origin)+Parcel.Local(plan.order,b),
+                    start=CellConfig.V(config.feed)+new Vector3(config.pitch*i,size.y*.5f,lateral)};
+                if (b.kg>config.maxKg || b.width<10 || b.width>18 || b.length<10 ||
+                    b.length>20 || b.height<8 || b.height>14 ||
+                    box.goal.x<.18f || box.goal.x>.50f ||
+                    box.goal.z<.34f || box.goal.z>.41f || (i>0 && box.goal.x-items[0].goal.x<.21f))
+                    throw new ArgumentException("UNREACHABLE_TARGET: "+b.code);
+                foreach(var target in new[]{false,true})
+                    if (Arm.Solve(new Pose(box.Contact(target),Quaternion.identity),out _)!=null)
+                        throw new ArgumentException("UNREACHABLE_TARGET: "+b.code);
+                items[i]=box;
+            }
+            Reset();
+        }
+
+        public void Reset()
+        {
+            foreach (var b in items) b.pose=new Pose(b.start,Quaternion.identity);
+            if (Arm.Solve(new Pose(new Vector3(0,.395f,.46f),Quaternion.identity),out var q)!=null)
+                throw new InvalidOperationException("HOME");
+            joints=q; index=settling=0; holding=false; distance=0;
+        }
+
+        static bool Hits(Vector3 a,Vector3 b,float radius,Bounds obstacle)
+        {
+            obstacle.Expand(radius*2);
+            if (obstacle.Contains(a) || obstacle.Contains(b)) return true;
+            return obstacle.IntersectRay(new Ray(a,b-a),out float d) && d<=(a-b).magnitude;
+        }
+
+        // Swept links are sampled in joint space; each shape is conservative
+        // at the sample. Never publish a partially checked motion.
+        string Check(float[] q,out Pose payload)
+        {
+            Pose p=Arm.FK(q,chain);
+            payload=holding ? new Pose(p.position+p.rotation*relative.position,
+                p.rotation*relative.rotation) : Pose.identity;
+            var load=holding ? current.Envelope(payload) : default;
+            if (holding)
+            {
+                if (load.min.y<-.0001f) return "PAYLOAD_DECK";
+                if (load.Intersects(Pedestal)) return "PAYLOAD_BASE";
+                if (guarded && load.Intersects(fence)) return "PAYLOAD_BARRIER";
+                foreach (var other in items)
+                    if (other!=current && load.Intersects(other.Envelope(other.pose)))
+                        return "PAYLOAD_"+other.code;
+            }
+            var stemEnd=p.position+p.rotation*Vector3.up*.024f;
+            var pad= new Parcel { size=new Vector3(.056f,.012f,.056f) };
+            var foot=pad.Envelope(new Pose(p.position+p.rotation*Vector3.up*.006f,p.rotation));
+            if (foot.min.y<-.0001f || foot.Intersects(Pedestal)) return "TOOL_BASE";
+            if (guarded && foot.Intersects(fence)) return "TOOL_BARRIER";
+            foreach(var b in items)
+                if (!(holding && b==current) && foot.min.y < b.pose.position.y+b.size.y*.5f-.0001f &&
+                    foot.Intersects(b.Envelope(b.pose))) return "TOOL_"+b.code;
+            for (int i=0;i<3;i++)
+            {
+                var a=chain[i];
+                var end=i==2 ? stemEnd : chain[i+1];
+                float radius=i==2 ? .020f : .038f;
+                if (Mathf.Min(a.y,end.y)<radius) return "LINK_DECK";
+                if (i>0 && Hits(a,end,radius,Pedestal)) return "LINK_BASE";
+                if (guarded && Hits(a,end,radius,fence)) return "LINK_BARRIER";
+                if (holding && Hits(a,end,radius,load)) return "LINK_PAYLOAD";
+                foreach(var b in items)
+                    if (!(holding && b==current) && Hits(a,end,radius,b.Envelope(b.pose)))
+                        return "LINK_"+b.code;
+            }
+            // Non-adjacent upper arm vs. wrist, stem and cup.
+            for (int k=0;k<=12;k++)
+            {
+                Vector3 point=Vector3.Lerp(chain[2],p.position,k/12f);
+                var u=chain[1]-chain[0];
+                var nearest=chain[0]+u*Mathf.Clamp01(Vector3.Dot(point-chain[0],u)/u.sqrMagnitude);
+                if ((point-nearest).sqrMagnitude<.0064f) return "SELF";
+            }
+            return null;
+        }
+
+        public string Move(Pose goal)
+        {
+            if (done || settling>0) return "BUSY";
+            string err=Arm.Solve(goal,out var requested);
+            if (err!=null) return err;
+            float largest=0;
+            for(int i=0;i<6;i++) largest=Mathf.Max(largest,Mathf.Abs(requested[i]-joints[i]));
+            if (largest>Mathf.PI) return "BRANCH_CHANGE";
+            float scale=Mathf.Min(1,Arm.Rate*Arm.Dt/Mathf.Max(largest,1e-7f));
+            int n=Mathf.Max(1,Mathf.CeilToInt(largest*scale/.004f));
+            var q=new float[6];
+            Pose load=default;
+            for(int s=1;s<=n;s++)
+            {
+                for(int j=0;j<6;j++) q[j]=Mathf.Lerp(joints[j],requested[j],scale*s/n);
+                err=Check(q,out load);
+                if (err!=null) return err;
+            }
+            distance+=Vector3.Distance(tool.position,Arm.FK(q).position);
+            joints=q;
+            if (holding) current.pose=load;
+            return null;
+        }
+
+        public string Toggle()
+        {
+            if (done || settling>0) return "BUSY";
+            var p=tool;
+            if (!holding)
+            {
+                var delta=p.position-current.Contact(false);
+                if (Mathf.Abs(delta.y)>.0015f || delta.magnitude>.009f ||
+                    Quaternion.Angle(p.rotation,Quaternion.identity)>2) return "ALIGN_CUP";
+                var inv=Quaternion.Inverse(p.rotation);
+                relative=new Pose(inv*(current.pose.position-p.position),inv*current.pose.rotation);
+                holding=true;
+                var error=Check(joints,out _);
+                if (error!=null) holding=false;
+                return error;
+            }
+            if (!Placed()) return "ALIGN_SLOT";
+            holding=false;
+            settling=9;
+            return null;
+        }
+
+        bool Placed() => Vector3.Distance(current.pose.position,current.goal)<.012f &&
+            Mathf.Abs(current.Envelope(current.pose).min.y)<.0015f &&
+            Quaternion.Angle(current.pose.rotation,Quaternion.identity)<2;
+
+        public void Tick()
+        {
+            if (settling<=0) return;
+            if (!Placed()) throw new InvalidOperationException("UNSTABLE");
+            if (--settling==0) index++;
+        }
+    }
+}

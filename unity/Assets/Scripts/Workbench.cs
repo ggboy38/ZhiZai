@@ -40,6 +40,7 @@ namespace ZhiZai
             server = Argument(args, "-zhizai-api", server);
             planId = Argument(args, "-zhizai-plan", "");
             screenshot = Argument(args, "-zhizai-screenshot", "");
+            if (Array.IndexOf(args, "-robot-smoke") >= 0) smoke = true;
             var config = Resources.Load<TextAsset>("ServiceEndpoint");
             if (config && Array.IndexOf(args, "-zhizai-api") < 0) server = config.text.Trim();
             if (Application.platform == RuntimePlatform.Android) ReadHeadsetLink();
@@ -53,6 +54,11 @@ namespace ZhiZai
             rig = gameObject.AddComponent<Rig>();
             rig.Bind(this);
             LoadSample();
+            if (Array.IndexOf(args,"-robot")>=0 || Array.IndexOf(args,"-robot-smoke")>=0)
+            {
+                OpenRobot();
+                return;
+            }
             if (!string.IsNullOrEmpty(planId)) StartCoroutine(Fetch());
             else if (smoke) FailSmoke("Missing -zhizai-plan");
         }
@@ -67,6 +73,7 @@ namespace ZhiZai
         {
             RenderSettings.ambientLight = new Color(.78f, .8f, .83f);
             var light = new GameObject("Ceiling light", typeof(Light)).GetComponent<Light>();
+            light.transform.SetParent(transform,false);
             light.type = LightType.Directional;
             light.intensity = 1.25f;
             light.transform.rotation = Quaternion.Euler(46, -30, 0);
@@ -83,6 +90,18 @@ namespace ZhiZai
             AddButton("NEXT STOP", 2, GoToStop);
             AddButton("RESET", 3, () => Seek(0));
             AddButton("RELOAD", 4, ReloadPlan);
+            var robot=Block("ROBOT LAB",new Vector3(.90f,2.31f,3.56f),
+                new Vector3(.70f,.15f,.06f),teal,transform,true);
+            robot.AddComponent<WorldButton>().Action=OpenRobot;
+            Label("ROBOT LAB",new Vector3(.66f,2.36f,3.52f),.062f,ink,transform);
+        }
+
+        private void OpenRobot()
+        {
+            if (loading) return;
+            gameObject.SetActive(false);
+            new GameObject("Robot Lab").AddComponent<Robotics.RobotLab>().Bind(
+                this,server.Trim(),planId.Trim(),screenshot);
         }
 
         private void AddButton(string name, int index, Action action)
@@ -353,7 +372,7 @@ namespace ZhiZai
         {
             if (rig == null || rig.IsHeadset || smoke) return;
             GUILayout.BeginArea(new Rect(17, 15, Mathf.Min(Screen.width-34, 530), 158), GUI.skin.box);
-            GUILayout.Label("ZHIZAI 0.2  /  WINDOWS REHEARSAL");
+            if (GUILayout.Button("ROBOT LAB   /   6-AXIS WORKCELL")) OpenRobot();
             GUI.SetNextControlName("Endpoint");
             server = GUILayout.TextField(server, 200);
             GUI.SetNextControlName("PlanKey");

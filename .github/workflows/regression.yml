@@ -14,7 +14,7 @@ jobs:
       - run: uv sync --locked
       - run: uv run --locked ruff check app tests start.py
       - run: uv run --locked pytest -q
-      - run: node --check web/desk.js && node --check web/scene.js
+      - run: node --check web/desk.js && node --check web/scene.js && node --check web/robot.js
       - run: uv pip install playwright==1.56.0
       - run: .venv/bin/playwright install --with-deps chromium
       - run: .venv/bin/python checks/browser_smoke.py
