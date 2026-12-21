@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import Field, model_validator
 
 from app.planning import StrictModel
+from app.robotics.audit import HOME, forward, matches, relative
 
 RESOURCES = Path(__file__).resolve().parents[2] / "unity/Assets/Resources"
 CELL = json.loads((RESOURCES / "Cell.json").read_text(encoding="utf-8"))
@@ -135,12 +136,23 @@ class Clip(StrictModel):
         last = None
         next_box = 0
         release = -10
-        positions = [b["feed"] for b in items]
+        positions = [b["feed"] + [0, 0, 0, 1] for b in items]
+        path = 0.0
+        grasp = None
+        takeovers = 0
         for i, f in enumerate(self.frames):
             if i != f.tick or len(f.cargo) != 7 * len(items):
                 raise ValueError("时间或货物数量错误")
-            if last and max(abs(a - b) for a, b in zip(f.q, last.q)) > 2.5 / 30 + 0.0001:
+            if last and last.owner == "auto" and f.owner != last.owner:
+                takeovers += 1
+            previous = last.q if last else HOME
+            if max(abs(a - b) for a, b in zip(f.q, previous)) > 2.5 / 30 + 0.0001:
                 raise ValueError("关节超速")
+            if not matches(forward(f.q), f.tcp) or (
+                (f.op != "move" or f.fault) and dist(f.q, previous) > 0.0001
+            ):
+                raise ValueError("关节与吸盘位姿不一致")
+            path += dist(f.tcp[:3], last.tcp[:3] if last else forward(HOME)[:3])
             if any(
                 not lo <= q <= hi
                 for q, lo, hi in zip(
@@ -151,11 +163,12 @@ class Clip(StrictModel):
             ):
                 raise ValueError("关节越界")
             for j, item in enumerate(items):
-                p = f.cargo[j * 7 : j * 7 + 3]
-                if dist(p, positions[j]) > (
-                    0.32 if held == item["code"] and f.op == "move" and not f.fault else 0.0001
-                ):
-                    raise ValueError("货物位置不连续")
+                p = f.cargo[j * 7 : j * 7 + 7]
+                if held == item["code"]:
+                    if not matches(relative(f.tcp, p), grasp):
+                        raise ValueError("货物脱离吸盘")
+                elif not matches(p, positions[j]):
+                    raise ValueError("货物无约束移动")
                 positions[j] = p
             if not f.fault and f.op in ("open", "close"):
                 if next_box >= len(items) or bool(held) != (f.op == "open") or i - release < 9:
@@ -163,11 +176,19 @@ class Clip(StrictModel):
                 item = items[next_box]
                 if f.op == "close":
                     x, y, z = item["feed"]
-                    if dist(f.tcp[:3], [x, y * 2, z]) > 0.0091:
+                    if (
+                        dist(f.tcp[:3], [x, y * 2, z]) > 0.0091
+                        or abs(f.tcp[1] - y * 2) > 0.00151
+                        or abs(f.tcp[6]) < 0.99984
+                    ):
                         raise ValueError("吸盘未对齐")
+                    grasp = relative(f.tcp, positions[next_box])
                     held = item["code"]
                 else:
-                    if dist(positions[next_box], item["goal"]) > 0.0121:
+                    if (
+                        dist(positions[next_box][:3], item["goal"]) > 0.0121
+                        or abs(positions[next_box][6]) < 0.99984
+                    ):
                         raise ValueError("未到达目标")
                     next_box += 1
                     release = i
@@ -177,3 +198,5 @@ class Clip(StrictModel):
             last = f
         if r.success and (held or next_box != len(items) or r.ticks - release < 9):
             raise ValueError("缺少释放或稳定期")
+        if abs(path - r.path_m) > 0.002 or (r.success and takeovers != r.takeovers):
+            raise ValueError("轨迹与统计不一致")

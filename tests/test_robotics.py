@@ -45,7 +45,7 @@ def partial(task):
         "op": "hold",
         "command": pose,
         "tcp": pose,
-        "q": [0, 1, -1, 0.1, 0, 0],
+        "q": [0, 1.373985768, -1.722761363, 0.348775596, 0, 0],
         "fault": "",
         "held": "",
         "cargo": [x for t in task["targets"] if t["feed"] for x in t["feed"] + [0, 0, 0, 1]],
@@ -114,6 +114,8 @@ def test_durable(client):
     [
         ("q", [0] * 5),
         ("q", [3] * 6),
+        ("q", [0.01, 1.373985768, -1.722761363, 0.348775596, 0, 0]),
+        ("tcp", [0, 0.396, 0.46, 0, 0, 0, 1]),
         ("tick", 1),
         ("held", "UNKNOWN"),
         ("tcp", [0] * 7),
