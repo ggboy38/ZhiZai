@@ -13,19 +13,21 @@ namespace ZhiZai.Robotics
         readonly Dictionary<string,Material> mats = new Dictionary<string,Material>();
         readonly Transform[] pivots=new Transform[6];
         readonly Transform[] parcels;
-        readonly TextMesh board;
+        readonly TextMesh[] board=new TextMesh[5];
         readonly Transform cursor;
         readonly LineRenderer trace;
         readonly Cell cell;
+        readonly Material station;
+        Material legend;
         readonly Queue<Vector3> trail=new Queue<Vector3>();
-        const string Dark="172E40",Steel="446377",White="E8F2F4",Amber="F9A13B",Mint="3DE1BC";
+        const string Mint="3DE1BC";
 
         Transform Part(Transform parent,string name,Vector3 pos,Vector3 size,string color,
-            PrimitiveType shape=PrimitiveType.Cube,bool click=false)
+            PrimitiveType shape=PrimitiveType.Cube)
         {
             var t=GameObject.CreatePrimitive(shape).transform;
             t.name=name;t.SetParent(parent,false);t.localPosition=pos;t.localScale=size;
-            if (!click) t.GetComponent<Collider>().enabled=false;
+            t.GetComponent<Collider>().enabled=false;
             if (!mats.TryGetValue(color,out var m))
             {
                 m=new Material(Resources.Load<Material>("Solid"));
@@ -41,7 +43,9 @@ namespace ZhiZai.Robotics
             var t=new GameObject("Legend",typeof(TextMesh)).GetComponent<TextMesh>();
             t.transform.SetParent(parent,false);t.transform.localPosition=p;
             t.font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            t.GetComponent<MeshRenderer>().sharedMaterial=t.font.material;
+            if(!legend) legend=new Material(Resources.Load<Shader>("CellLegend"));
+            legend.mainTexture=t.font.material.mainTexture;
+            t.GetComponent<MeshRenderer>().sharedMaterial=legend;
             t.characterSize=h*.165f;t.fontSize=64;
             t.anchor=centered ? TextAnchor.MiddleCenter : TextAnchor.UpperLeft;
             t.text=value;return t;
@@ -63,27 +67,31 @@ namespace ZhiZai.Robotics
             camera.transform.SetParent(root,false);
             camera.clearFlags=CameraClearFlags.SolidColor;
             camera.backgroundColor=new Color(.035f,.071f,.106f);
-            camera.nearClipPlane=.022f; camera.farClipPlane=30;camera.fieldOfView=43;
+            camera.nearClipPlane=.022f; camera.farClipPlane=30;camera.fieldOfView=36;
             var light=new GameObject("Softbox",typeof(Light)).GetComponent<Light>();
             light.transform.SetParent(root,false);light.transform.rotation=Quaternion.Euler(55,-25,0);
             light.type=LightType.Directional;light.intensity=1.1f;
+            light.shadows=Application.isMobilePlatform ? LightShadows.Hard : LightShadows.Soft;
+            light.shadowBias=.08f;light.shadowNormalBias=.25f;
             ray=Line(.003f,Color.cyan); trace=Line(.0024f,new Color(.3f,.98f,.83f));
-            Part(root,"Deck",new Vector3(0,-.036f,.34f),new Vector3(1.47f,.07f,1.04f),Steel);
-            Part(root,"Plinth",new Vector3(0,-.475f,.34f),new Vector3(1.28f,.81f,.78f),Dark);
-            Part(root,"Feed",new Vector3(-.34f,-.006f,.405f),new Vector3(.55f,.012f,.52f),"2E485C");
-            Part(root,"Pallet",new Vector3(.34f,-.006f,.405f),new Vector3(.55f,.012f,.52f),"245755");
-            for(int i=-6;i<=6;i++)
-                Part(root,"Ruler",new Vector3(i*.1f,.001f,.105f),new Vector3(.002f,.002f,.025f),White);
-            if (c.guarded) Part(root,"Barrier",c.fence.center,c.fence.size,"D34E3D");
+            IndustrialModel.Bind("Room",root);
+            station=IndustrialModel.Bind("Cell",root).GetComponent<MeshRenderer>().material;
+            if(c.guarded)
+            {
+                var fence=IndustrialModel.Bind("Barrier",root);
+                fence.localPosition=c.fence.center-Vector3.up*c.fence.extents.y;
+                var size=c.fence.size;
+                fence.localScale=new Vector3(size.x/.04f,size.y/.24f,size.z/.2f);
+            }
             parcels=new Transform[c.items.Length];
             for(int i=0;i<parcels.Length;i++)
             {
                 var b=c.items[i];
                 var box=parcels[i]=new GameObject(b.code).transform;
                 box.SetParent(root,false);
-                Part(box,"Package",Vector3.zero,b.size,i==0?"CB8245":"B26A35");
-                Part(box,"Seal",Vector3.zero,new Vector3(.022f,b.size.y+.0006f,b.size.z+.0006f),"F6C07F");
-                Text(box,new Vector3(0,0,-b.size.z*.5f-.001f),b.code,.021f,true);
+                var shell=IndustrialModel.Bind("Carton",box);
+                shell.localScale=new Vector3(b.size.x/.16f,b.size.y/.12f,b.size.z/.2f);
+                Text(shell,new Vector3(.033f,-.043f,-.101f),b.code,.012f,true).color=new Color(.13f,.08f,.06f);
                 foreach(int k in new[]{-1,1})
                 {
                     float x=b.goal.x,z=b.goal.z;
@@ -95,48 +103,49 @@ namespace ZhiZai.Robotics
             }
             for(int i=0;i<6;i++)
             {
-                var pivot=pivots[i]=new GameObject("J"+(i+1)).transform;
-                pivot.SetParent(i==0 ? root : pivots[i-1],false);
+                var pivot=pivots[i]=IndustrialModel.Bind("J"+(i+1),i==0 ? root : pivots[i-1]);
                 pivot.localPosition=i==0 ? Vector3.zero : Arm.Link[i-1];
-                if(i==0) Part(pivot,"Column",Arm.Link[0]/2,new Vector3(.118f,.115f,.118f),Dark,PrimitiveType.Cylinder);
-                if(i==1 || i==2)
-                {
-                    Part(pivot,"Joint",Vector3.zero,Vector3.one*.076f,Dark,PrimitiveType.Sphere);
-                    Part(pivot,"Beam",Arm.Link[i]/2,new Vector3(.051f,.05f,Arm.Link[i].z),Amber);
-                    Part(pivot,"Inset",Arm.Link[i]/2+Vector3.up*.025f,
-                        new Vector3(.024f,.002f,Arm.Link[i].z*.66f),Dark);
-                }
-                if(i==3) Part(pivot,"Wrist",Vector3.zero,Vector3.one*.072f,White,PrimitiveType.Sphere);
-                if(i==5)
-                {
-                    Part(pivot,"Stem",Vector3.down*.06f,new Vector3(.032f,.05f,.032f),Dark,PrimitiveType.Cylinder);
-                    Part(pivot,"Vacuum",Vector3.down*.114f,new Vector3(.056f,.006f,.056f),Mint,PrimitiveType.Cylinder);
-                    Part(pivot,"Roll mark",new Vector3(0,-.114f,-.023f),new Vector3(.009f,.009f,.01f),White);
-                }
             }
             cursor=Part(root,"TCP goal",Vector3.zero,Vector3.one*.014f,Mint,PrimitiveType.Sphere);
-            Part(root,"Panel",new Vector3(0,.70f,.81f),new Vector3(1.46f,.32f,.035f),Dark);
-            board=Text(root,new Vector3(-.69f,.835f,.787f),"",.038f);
+            for(int i=0;i<board.Length;i++)
+            {
+                board[i]=Text(root,new Vector3(.199f,.693f-i*.042f,.76f),"",.025f);
+                if(i==1 || i==2) board[i].color=new Color(.36f,1,.91f);
+            }
             string[] keys={"AUTO","TAKE","TEACH","STOP","PLAY","RESET","PAUSE","SCENE","SYNC","BACK"};
             for(int i=0;i<keys.Length;i++)
             {
                 string key=keys[i];
-                var p=new Vector3((i%5-2)*.286f,-.048f-.102f*(i/5),-.204f);
-                Part(root,key,p,new Vector3(.272f,.092f,.035f),i==0||i==2?"0A776D":Dark,
-                    PrimitiveType.Cube,true).gameObject.AddComponent<WorldButton>().Action=()=>action(key);
-                Text(root,p+Vector3.back*.02f,key,.026f,true);
+                var p=new Vector3((i%5-2)*.245f,-.061f-.086f*(i/5),-.236f);
+                var button=new GameObject(key,typeof(BoxCollider),typeof(WorldButton));
+                button.transform.SetParent(root,false);
+                button.transform.localPosition=p;
+                button.GetComponent<BoxCollider>().size=new Vector3(.22f,.066f,.012f);
+                button.GetComponent<WorldButton>().Action=()=>action(key);
+                Text(root,p+Vector3.back*.007f,key,.022f,true);
             }
         }
 
-        public void Draw(string text)
+        public void Draw(Phase phase,string mode,string task,string offset,string status,string info)
         {
+            station.SetFloat("_Lamp",phase==Phase.Failed ? .495f :
+                phase==Phase.Assist || phase==Phase.Paused ? .439f : .383f);
+            board[3].color=phase==Phase.Assist ? new Color(1,.68f,.2f) : Color.white;
             for(int i=0;i<6;i++) pivots[i].localRotation=Arm.Turn(i,cell.joints[i]);
             for(int i=0;i<parcels.Length;i++)
             {
                 parcels[i].localPosition=cell.items[i].pose.position;
                 parcels[i].localRotation=cell.items[i].pose.rotation;
+                Vector3 p=parcels[i].localPosition;
+                Vector3 size=cell.items[i].size;
+                station.SetVector(i==0?"_Box0":"_Box1",new Vector4(p.x,p.z,size.x*.5f,size.z*.5f));
+                station.SetFloat(i==0?"_Contact0":"_Contact1",Mathf.Clamp01(1-(p.y-size.y*.5f)*9));
             }
-            board.text=text;
+            SetLine(0,mode);
+            SetLine(1,task);
+            SetLine(2,offset);
+            SetLine(3,status);
+            SetLine(4,info);
             cursor.gameObject.SetActive(!cell.done);
             if (!cell.done) cursor.localPosition=cell.Dock.position;
             var tip=origin+cell.tool.position;
@@ -148,8 +157,18 @@ namespace ZhiZai.Robotics
             }
         }
 
+        void SetLine(int index,string value)
+        {
+            var label=board[index];
+            if(label.text==value) return;
+            label.text=value;
+            label.characterSize=.165f*Mathf.Min(.026f,.76f/Mathf.Max(1,value.Length));
+        }
+
         public void Dispose()
         {
+            UnityEngine.Object.Destroy(station);
+            UnityEngine.Object.Destroy(legend);
             root.gameObject.SetActive(false);
             UnityEngine.Object.Destroy(root.gameObject);
             foreach(var mat in mats.Values) UnityEngine.Object.Destroy(mat);

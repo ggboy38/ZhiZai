@@ -20,7 +20,9 @@ namespace ZhiZai.Robotics
         string url,plan,layout="plain",message="",shot;
         readonly bool xr=Application.platform==RuntimePlatform.Android;
         bool trigger,grip,requireRelease,grasp,busy,valid,smoke;
-        float oldDt,angle=-26,elev=21,range=2.16f;
+        float oldDt,oldDistance,angle=-45,elev=19,range=2.52f;
+        int oldSamples;
+        bool follow;
         Pose hand;
         PlanSnapshot snapshot;
         readonly List<XRInputSubsystem> subs=new List<XRInputSubsystem>();
@@ -35,6 +37,10 @@ namespace ZhiZai.Robotics
             var args=Environment.GetCommandLineArgs();
             smoke=Array.IndexOf(args,"-robot-smoke")>=0;
             oldDt=Time.fixedDeltaTime; Time.fixedDeltaTime=Arm.Dt;
+            oldDistance=QualitySettings.shadowDistance;
+            oldSamples=QualitySettings.antiAliasing;
+            QualitySettings.shadowDistance=6;
+            if(!xr) QualitySettings.antiAliasing=4;
             Directory.CreateDirectory(Archive.Root);
             if (Uri.TryCreate(endpoint,UriKind.Absolute,out var server) &&
                 (server.Scheme=="http" || server.Scheme=="https") && server.UserInfo=="" &&
@@ -164,6 +170,8 @@ namespace ZhiZai.Robotics
             if (key=="BACK")
             {
                 sim.Stop();Time.fixedDeltaTime=oldDt;
+                QualitySettings.shadowDistance=oldDistance;
+                if(!xr) QualitySettings.antiAliasing=oldSamples;
                 view.Dispose();gameObject.SetActive(false);
                 bench.gameObject.SetActive(true); Destroy(gameObject);return;
             }
@@ -213,6 +221,7 @@ namespace ZhiZai.Robotics
                     elev=Mathf.Clamp(elev-Input.GetAxis("Mouse Y")*3,4,80);
                 }
                 range=Mathf.Clamp(range-.15f*Input.mouseScrollDelta.y,1.1f,3);
+                if(Input.GetKeyDown(KeyCode.F)) follow=!follow;
                 if (Input.GetMouseButtonDown(0) && Input.mousePosition.y>78 &&
                     Physics.Raycast(view.camera.ScreenPointToRay(Input.mousePosition),out var hit) &&
                     hit.collider.TryGetComponent<WorldButton>(out var b)) b.Action();
@@ -309,15 +318,17 @@ namespace ZhiZai.Robotics
             if (!xr)
             {
                 var r=Quaternion.Euler(elev,angle,0);
-                view.camera.transform.SetPositionAndRotation(view.origin+new Vector3(0,.29f,.32f)-r*Vector3.forward*range,r);
+                var focus=follow ? sim.cell.tool.position : new Vector3(0,.17f,.32f);
+                view.camera.transform.SetPositionAndRotation(view.origin+focus-r*Vector3.forward*range*(follow ? .39f : 1),r);
             }
             var c=sim.cell;
             string target=c.done ? "COMPLETE" : (c.holding?"PLACE  ":"PICK  ")+c.current.code;
             var delta=c.done ? Vector3.zero : c.Dock.position-c.tool.position;
-            view.Draw(!valid ? "INPUT BLOCKED   /   "+message :
-                $"ZHIZAI    /    {layout.ToUpper()}     {sim.phase}   {c.index}/{c.items.Length}    {target}\n"+
-                $"XYZ mm   {delta.x*1000:F0}   {delta.y*1000:F0}   {delta.z*1000:F0}      {sim.status}\n"+
-                $"{plan.Substring(0,8)}    {sim.ticks/30f:F1}s    {message}");
+            if(!valid) view.Draw(Phase.Failed,"INPUT BLOCKED",message,"","","");
+            else view.Draw(sim.phase,$"{layout.ToUpper()}  /  {sim.phase}    {c.index}/{c.items.Length}",
+                $"{target}    {sim.ticks/30f:F1} s",
+                $"XYZ mm   {delta.x*1000:F0}   {delta.y*1000:F0}   {delta.z*1000:F0}",
+                sim.status,$"{plan.Substring(0,8)}   {message}");
         }
 
         void OnGUI()
@@ -328,7 +339,12 @@ namespace ZhiZai.Robotics
             foreach (string k in new[]{"AUTO","TAKE","TEACH","STOP","PLAY","RESET","PAUSE","SCENE","SYNC","BACK"})
                 if (GUILayout.Button(k,GUILayout.Height(29))) Button(k);
             GUILayout.EndHorizontal();
-            GUILayout.Label("  A/D X    Q/E Y    S/W Z     IK JL UO rotate    H level    Shift fine    Space vacuum    P pause    RMB orbit    Scroll zoom");
+            GUILayout.Label("  A/D X    Q/E Y    S/W Z     IK JL UO rotate    H level    Shift fine    Space vacuum    P pause    RMB orbit    Scroll zoom    F tool view");
+            if(follow)
+            {
+                var delta=sim.cell.done ? Vector3.zero : (sim.cell.Dock.position-sim.cell.tool.position)*1000;
+                GUILayout.Label($"  {sim.phase}   {sim.status}      XYZ mm   {delta.x:F0}   {delta.y:F0}   {delta.z:F0}     {message}");
+            }
             GUILayout.EndArea();
         }
     }

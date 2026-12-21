@@ -7,6 +7,25 @@
 3. 若要全程人工示教，在 Ready 时选 TEACH。屏幕的 XYZ 为当前吸盘到吸取点或放置点的差值，单位 mm。目标点以绿色小球显示。先水平对位再下降，保持工具竖直。接近目标 25 mm、12° 内按抓放键可启动低速对齐，实际吸取仍需满足严格接触阈值。不可直接在远处按键取箱。
 4. PAUSE 切换暂停和恢复，STOP 中断本轮并留存失败记录。任务放稳后自动结束，RESET 重新初始化，BACK 返回旧工作台。SCENE 按 plain、guard、east、west 顺序切换。测试期间切换场景前先结束当前操作。
 
+## 工位模型
+
+桌面按 **F** 在全景与吸盘跟随之间切换，按住鼠标右键旋转，滚轮缩放。遇到 GUARD 停机时切换近景，从侧面看 P01 箱底和挡板顶缘。接管抬升，待箱底高于挡板后再横移。跟随视角只调整桌面相机。头显仍由佩戴者控制视角。黄灯表示暂停或等待接管，红灯表示失败或输入无效，其他状态显示绿灯。具体原因以面板文字为准。
+
+![Unity 挡板场景近景，第一箱等待接管](robotlab-detail.png)
+
+使用 Blender 5.2.2 LTS 打开 [ZhiZai-R6.blend](../art/ZhiZai-R6.blend)，按 F12 渲染示意姿态。场景内的示意货箱、屏幕文字和目标框只用于构图。Unity 使用运行时货单、状态和轨迹。Cycles 的凹凸材质、反射与布光只用于离线渲染。
+
+从仓库根目录执行下列命令可重新生成模型。生成器以脚本参数为准，覆盖运行时网格与 local-data 下的同名产物。直接在 .blend 里调整造型不会自动同步到 Unity。要长期保留改动，需同步修改生成脚本，并在核验后更新 art 中的源文件。
+
+```powershell
+blender --background --factory-startup --python-exit-code 1 --python tools/blender_cell.py -- --render-still
+uv run --locked pytest -q tests/test_industrial.py
+```
+
+省略 `-- --render-still` 可跳过静帧渲染。导出物为 `local-data/industrial/ZhiZai-R6.blend`、可选的 `Station.png` 和 `unity/Assets/Resources/Industrial.bytes`。脚本用毫米建模，输出米制局部坐标，交换 Y/Z 后反转三角形顶点顺序。10 组网格合计 68,685 个三角形，含一份可复用的货箱网格。六个关节分别沿用 Arm.Link 和 Arm.Turn，吸盘下缘距腕心 120 mm。装饰外壳不参与求解。碰撞仍使用 Cell 的简化几何，不能据此推断真实设备的安全间隙。
+
+若看到空壳或模型缺失，先核对生成日志的 CELL_MESH 与两项网格测试，再用 Unity 重新构建。若面板文字缺失，确认 CellLegend.shader 随工程导入。PICO 真机复核需分别观察左右眼文字、手柄射线落点、抓取接触与帧率。
+
 ## 联机与断网
 
 在源码根目录启动本机服务。首次安装需 Python 3.12 和 uv。
@@ -38,6 +57,7 @@ uv run --locked --with playwright==1.56.0 python checks/browser_smoke.py
 New-Item -ItemType Directory -Force local-data
 uv run --locked python -m checks.unity_smoke unity/dist/Windows/ZhiZai.exe --log local-data/replay.log
 uv run --locked python -m checks.unity_smoke unity/dist/Windows/ZhiZai.exe --robot --log local-data/robot.log
+uv run --locked python -m checks.unity_smoke unity/dist/Windows/ZhiZai.exe --robot --tool-view --log local-data/detail.log --screenshot local-data/detail.png
 ```
 
 Windows 脚本使用临时数据库和本机随机端口。标准双箱的测试输入、自动、回放均为 639 步、阻止 0 次。挡板接管测试和回放均为 825 步，拦截 1 次，源轨迹接管 1 次。来源 test 是脚本控制，未计入真人表现。旧回放仍在第二站暂移和恢复 F。PICO 开发 APK 已核对 ARM64、XR Platform 2.5.3、原生库、XR 子系统、清单和签名，未在设备上执行。

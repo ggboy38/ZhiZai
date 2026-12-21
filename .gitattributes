@@ -3,3 +3,5 @@
 *.png binary
 *.docx binary
 *.ttf binary
+*.bytes binary
+*.blend binary
