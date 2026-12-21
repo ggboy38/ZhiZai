@@ -1,4 +1,4 @@
-# 智载空间 v0.4
+# 智载空间 v0.4.1
 
 ## 机器人装载仿真
 
@@ -9,6 +9,10 @@ Windows 默认仍进入配载工作台。点 **ROBOT LAB** 进入双箱单元，
 [演示与验证步骤](docs/robotics-demo.md) · [架构、记录协议和实验边界](docs/robotics-extension.md)
 
 ![Unity Windows 实机截图，第一箱被挡板阻挡，机械臂保持抓取并等待接管](docs/robotlab.png)
+
+桌面按 **F** 跟随吸盘，再按一次回到全景。按住鼠标右键转动视角，滚轮缩放。可从侧面观察吸盘与箱顶是否贴合、箱底能否越过挡板。
+
+[Unity 抓取近景](docs/robotlab-detail.png) · [Blender 可编辑工位](art/ZhiZai-R6.blend) · [模型生成和验收](docs/robotics-demo.md#工位模型)
 
 ## Web 配载与逐站复核
 

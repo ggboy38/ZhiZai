@@ -33,7 +33,9 @@ namespace ZhiZai.Robotics
             if(!uploaded) {Application.Quit(7);yield break;}
             Switch("guard");
             StartAuto();
-            while(sim.running) AutoStep();
+            while(sim.running) { AutoStep(); Draw(); }
+            follow=Array.IndexOf(Environment.GetCommandLineArgs(),"-tool-view")>=0;
+            if(follow) { angle=35; elev=20; }
             Draw();
             if(!string.IsNullOrEmpty(shot))
             {

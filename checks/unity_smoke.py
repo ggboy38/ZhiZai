@@ -23,6 +23,7 @@ def main():
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--screenshot", type=Path)
     parser.add_argument("--robot", action="store_true")
+    parser.add_argument("--tool-view", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as sock:
         os.environ["ZHIZAI_DB"] = str(Path(tmp) / "smoke.sqlite")
@@ -75,10 +76,12 @@ def main():
                 ]
             else:
                 command += ["-batchmode", "-nographics"]
+            if args.tool_view:
+                command.append("-tool-view")
             subprocess.run(command, timeout=40, check=True)
             output = args.log.read_text(encoding="utf-8", errors="replace")
             if args.robot:
-                if "ROBOT_HTTP_OK" not in output:
+                if "INDUSTRIAL_READY" not in output or "ROBOT_HTTP_OK" not in output:
                     raise RuntimeError("Robot test failed. Check the player log.")
                 base = url + "/api/robotics/tasks"
                 with urlopen(base + "?plan_id=" + key) as answer:
