@@ -4,15 +4,27 @@
 
 ## 步骤
 
-1. 安装开发 APK：`adb install -r ZhiZai.apk`，用 `adb shell sha256sum` 记录安装包摘要。
+1. 在电脑上对实际安装的 APK 计算摘要，并用同一个文件执行 `adb install -r`。记录摘要时使用小写。下方命令假定在仓库根目录，APK 位于同级交付目录。
 2. 记录设备型号与系统版本（设置 → 关于本机）。
 3. 连续使用不少于 5 分钟，逐项记录下表检查结果。
 4. 录屏或拍照作为附件，未通过的检查项必须写明现象与复现步骤。
-5. 运行校验脚本，通过后提交。
+5. 运行校验脚本。即使发生失败也保留记录和复现材料，去除敏感信息后归档。校验程序不会操作设备或判断录屏内容。
 
-```sh
-uv run --locked python -m checks.pico_record docs/pico-record-<日期>.json
+```powershell
+$apk = "../交付/ZhiZai-v0.4.1-PICO-dev.apk"
+(Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+adb install -r $apk
+uv run --locked python -m checks.pico_record local-data/pico-record.json --apk $apk
 ```
+
+将下方模板另存为 `local-data/pico-record.json`。实测后逐项将 null 改为 true 或 false。系统版本填三段数字，额外的固件构建号写入 notes。没有本地安装包时可省略 `--apk` 及路径，该模式只检查记录。
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 格式有效，全部标记通过，仍需核对录屏与设备 |
+| 1 | 记录不完整、取值错误或 APK 摘要不一致 |
+| 2 | 命令、文件读取、JSON 语法或重复字段错误 |
+| 3 | 记录有效，有检查项未通过 |
 
 ## 检查项
 
@@ -37,25 +49,25 @@ uv run --locked python -m checks.pico_record docs/pico-record-<日期>.json
 ```json
 {
   "device_model": "PICO Neo3",
-  "system_version": "5.4.0",
-  "apk_sha256": "填写 64 位小写十六进制",
-  "tester": "填写 GitHub 账号",
-  "date": "2026-12-21",
-  "minutes": 5,
+  "system_version": "",
+  "apk_sha256": "",
+  "tester": "",
+  "date": "",
+  "minutes": null,
   "checks": {
-    "binocular_display": {"pass": true},
-    "head_tracking": {"pass": true},
-    "ray_hit": {"pass": true},
-    "trigger": {"pass": true},
-    "next": {"pass": true},
-    "next_stop": {"pass": true},
-    "reset": {"pass": true},
-    "reload": {"pass": true},
-    "offline_recovery": {"pass": true},
-    "tracking_loss_pause": {"pass": true},
-    "re_enable": {"pass": true},
-    "trigger_exclusive": {"pass": true},
-    "two_parcel_place": {"pass": true}
+    "binocular_display": {"pass": null},
+    "head_tracking": {"pass": null},
+    "ray_hit": {"pass": null},
+    "trigger": {"pass": null},
+    "next": {"pass": null},
+    "next_stop": {"pass": null},
+    "reset": {"pass": null},
+    "reload": {"pass": null},
+    "offline_recovery": {"pass": null},
+    "tracking_loss_pause": {"pass": null},
+    "re_enable": {"pass": null},
+    "trigger_exclusive": {"pass": null},
+    "two_parcel_place": {"pass": null}
   },
   "notes": ""
 }
