@@ -107,6 +107,32 @@ def test_non_contiguous_stops():
     assert at7 == [("S", "暂移"), ("Q", "卸货"), ("S", "放回")]
 
 
+def test_shared_stop_does_not_double_count_a_blocker():
+    order = {
+        "length": 300,
+        "width": 80,
+        "height": 80,
+        "capacity": 500,
+        "lanes": 1,
+        "boxes": [
+            box("A", 1, 20, 40),
+            box("B", 2, 20, 40),
+            box("C", 1, 20, 40),
+            box("D", 3, 20, 40),
+        ],
+    }
+    plan = plan_of(order)
+    assert actual_moves_per_code(plan) == expected_moves_per_code(order) == {"B": 1, "D": 2}
+    assert [(e["code"], e["action"]) for e in plan["events"] if e["stop"] == 1] == [
+        ("D", "暂移"),
+        ("C", "卸货"),
+        ("B", "暂移"),
+        ("A", "卸货"),
+        ("B", "放回"),
+        ("D", "放回"),
+    ]
+
+
 def test_same_box_moved_at_several_stops():
     order = {
         "length": 400,
@@ -124,7 +150,11 @@ def test_same_box_moved_at_several_stops():
     plan = plan_of(order)
     moved = [e["stop"] for e in plan["events"] if e["code"] == "LATE" and e["action"] == "暂移"]
     assert moved == [1, 2, 3]
-    assert actual_moves_per_code(plan) == expected_moves_per_code(order) == {"LATE": 3, "S3": 2, "S2": 1}
+    assert (
+        actual_moves_per_code(plan)
+        == expected_moves_per_code(order)
+        == {"LATE": 3, "S3": 2, "S2": 1}
+    )
     assert expected_moves_per_code(order, keep_zeros=True)["S1"] == 0
     assert plan["moves"] == 6
     # 放回顺序与移出顺序相反，箱子回到原标记位置。

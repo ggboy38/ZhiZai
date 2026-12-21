@@ -5,12 +5,11 @@
 
 import csv
 import io
-from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import ROOT, app
+from app.main import app
 
 client = TestClient(app)
 
@@ -45,12 +44,8 @@ def order():
 
 
 @pytest.fixture
-def db(monkeypatch):
-    """把测试库放进仓库内已忽略的 local-data，避免占用系统临时目录。"""
-    folder = ROOT / "local-data" / "pytest"
-    folder.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ZHIZAI_DB", str(folder / f"manifest-{uuid4().hex}.sqlite"))
-    return folder
+def db(monkeypatch, tmp_path):
+    monkeypatch.setenv("ZHIZAI_DB", str(tmp_path / "manifest.sqlite"))
 
 
 @pytest.fixture
@@ -75,7 +70,7 @@ def test_manifest_matches_saved_snapshot(plan_id):
     table = manifest_rows(plan_id)
     assert all(row[0] == plan_id for row in table[1:])
     assert [int(row[1]) for row in table[1:]] == list(range(1, len(table)))
-    for row, box in zip(table[1:], snapshot["plan"]["boxes"]):
+    for row, box in zip(table[1:], snapshot["plan"]["boxes"], strict=True):
         assert row[2] == str(box["lane"])
         assert row[3] == box["code"]
         assert row[4] == str(box["stop"])
@@ -98,6 +93,15 @@ def test_manifest_filename_and_content_type(plan_id):
     response = client.get(f"/api/plans/{plan_id}/manifest.csv")
     assert response.headers["content-type"].startswith("text/csv")
     assert f"load-{plan_id[:10]}.csv" in response.headers["content-disposition"]
+
+
+def test_selected_manifest_changes_order_and_preserves_original(plan_id, order):
+    before = manifest_rows(plan_id)
+    recommended = client.post("/api/plans", json={"order": order, "choice": 1}).json()["id"]
+    assert recommended != plan_id
+    rows = manifest_rows(recommended)[1:]
+    assert [(row[3], row[6]) for row in rows] == [("B", "0"), ("A", "60"), ("C", "0")]
+    assert manifest_rows(plan_id) == before
 
 
 @pytest.mark.parametrize(

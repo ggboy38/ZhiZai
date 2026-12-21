@@ -1,16 +1,16 @@
 """CI browser regression for the editor, rehearsal and exported manifest."""
 
 import csv
+import os
 import re
 import socket
 import subprocess
 import sys
 import time
-from tempfile import TemporaryDirectory
 from pathlib import Path
-import os
+from tempfile import TemporaryDirectory
 
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import expect, sync_playwright
 
 with TemporaryDirectory() as tmp:
     server = subprocess.Popen(
@@ -29,6 +29,39 @@ with TemporaryDirectory() as tmp:
             page = browser.new_page()
             page.goto("http://127.0.0.1:8873/")
             expect(page.locator(".choice")).to_have_count(2)
+            page.click("#open")
+            file = page.locator("#file")
+            error = page.locator("#error")
+            data = page.locator("#data")
+            for content, message in ((b"x" * 65537, "64 KB"), (b"\xff", "UTF-8")):
+                file.set_input_files(
+                    {"name": "invalid.csv", "mimeType": "text/csv", "buffer": content}
+                )
+                expect(error).to_contain_text(message)
+                expect(data).to_have_value("")
+            header = "箱号,站次,重量kg,长cm,宽cm,高cm,通道"
+            first = "001,1,20,40,40,40,1"
+            for second, message in [
+                (first, "与第 2 行重复"),
+                ("X,1,-2,30,30,30,1", "第 3 行「重量kg」"),
+                ("X,100,2,30,30,30,1", "第 3 行「站次」"),
+                ("X,1,30,30,30,1", "第 3 行应为 7 列"),
+            ]:
+                data.fill(f"{header}\n{first}\n{second}")
+                page.click("#submit")
+                expect(error).to_contain_text(message)
+            valid_csv = f"{header}\r\n{first}"
+            file.set_input_files(
+                {
+                    "name": "valid.csv",
+                    "mimeType": "text/csv",
+                    "buffer": valid_csv.encode("utf-8-sig"),
+                }
+            )
+            expect(data).to_have_value(valid_csv.replace("\r\n", "\n"))
+            expect(error).to_have_text("")
+            page.click("#submit")
+            expect(page.locator("#mass")).to_contain_text("1 箱")
             page.click("#open")
             page.click("#sample")
             expect(page.locator("#field-lanes")).to_have_value("1")

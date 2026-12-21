@@ -2,6 +2,7 @@ import {render,colors} from "./scene.js";
 const el = id => document.getElementById(id);
 const keys=["code","stop","kg","length","width","height","lane"];
 const header="箱号,站次,重量kg,长cm,宽cm,高cm,通道";
+const columns=header.split(",");
 const settings={length:"长 cm",width:"宽 cm",height:"高 cm",capacity:"载重 kg",lanes:"通道数"};
 let order, plans, choice, step, examined, saving=false;
 for(const [id,title] of Object.entries(settings)){
@@ -15,17 +16,32 @@ for(const [id,title] of Object.entries(settings)){
 async function post(url,body){
   const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   const result=await response.json();
-  if(!response.ok)throw new Error(result.detail);
+  if(!response.ok){
+    const match=/^boxes\.(\d+)\.(\w+) (.+)$/.exec(result.detail);
+    if(url==="/api/analyze"&&match&&keys.includes(match[2])){
+      const col=keys.indexOf(match[2]);
+      throw new Error(`第 ${Number(match[1])+2} 行「${columns[col]}」超出允许范围，${match[3]}`);
+    }
+    throw new Error(result.detail);
+  }
   return result;
 }
 function readOrder(){
-  const [first,...lines]=el("data").value.trim().split(/\r?\n/);
+  const [first,...lines]=el("data").value.trimEnd().split(/\r?\n/);
   if(first.trim()!==header)throw new Error("请按模板保留表头和列顺序");
   if(!lines.length)throw new Error("请至少填写一只货箱");
+  const codes=new Map();
   const boxes=lines.map((line,i)=>{
     const row=line.split(",").map(v=>v.trim());
-    if(row.length!==7||!row.slice(1).every(x=>/^[1-9]\d*$/.test(x)))
-      throw new Error("第 "+(i+2)+" 行应为 7 列，数值用正整数");
+    if(row.length!==keys.length)throw new Error(`第 ${i+2} 行应为 7 列，实际为 ${row.length} 列`);
+    if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$/.test(row[0]))
+      throw new Error(`第 ${i+2} 行「箱号」限 1–20 位英文字母、数字、下划线或短横线，首位为字母或数字`);
+    if(codes.has(row[0]))throw new Error(`第 ${i+2} 行「箱号」${row[0]} 与第 ${codes.get(row[0])} 行重复`);
+    codes.set(row[0],i+2);
+    for(let n=1;n<keys.length;n++){
+      if(!/^[1-9]\d*$/.test(row[n])||!Number.isSafeInteger(Number(row[n])))
+        throw new Error(`第 ${i+2} 行「${columns[n]}」需填写有效正整数`);
+    }
     return Object.fromEntries(keys.map((key,n)=>[key,n===0?row[n]:Number(row[n])]));
   });
   return {...Object.fromEntries(Object.keys(settings).map(k=>[k,Number(el("field-"+k).value)])),boxes};
@@ -36,36 +52,78 @@ function fill(values,csv){
   el("error").textContent="";
   el("file").value="";
 }
-async function sample(six){
-  const r=await fetch(six?"six.csv":"route.csv");
-  if(!r.ok)throw new Error("无法加载样例");
-  fill(six?[300,80,80,200,1]:[420,220,145,1800,2],await r.text());
+// A delayed file read or sample fetch must never replace the latest order.
+let revision=0;
+function invalidateRead(){
+  revision++;
+  el("submit").disabled=false;
+  el("error").textContent="";
+}
+async function loadDraft(read,values){
+  const current=++revision;
+  el("submit").disabled=true;
+  el("error").textContent="";
+  try{
+    const csv=await read();
+    if(current!==revision)return false;
+    if(values)fill(values,csv);
+    else el("data").value=csv;
+    return true;
+  }catch(err){
+    if(current===revision){
+      el("data").value="";
+      el("file").value="";
+      el("error").textContent=err.message;
+    }
+    return false;
+  }finally{
+    if(current===revision)el("submit").disabled=false;
+  }
+}
+function sample(six){
+  return loadDraft(async()=>{
+    const r=await fetch(six?"six.csv":"route.csv");
+    if(!r.ok)throw new Error("无法加载样例");
+    return r.text();
+  },six?[300,80,80,200,1]:[420,220,145,1800,2]);
 }
 el("sample").onclick=()=>sample(true);
 el("multi").onclick=()=>sample(false);
-el("file").onchange=async e=>{
+el("file").onchange=e=>{
   const file=e.target.files[0];
   if(!file)return;
-  if(file.size>65536){el("error").textContent="CSV 请控制在 64 KB 内";return;}
-  el("data").value=await file.text();
+  loadDraft(async()=>{
+    if(file.size>65536)throw new Error("CSV 请控制在 64 KB 内");
+    try{return new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());}
+    catch{throw new Error("无法读取 CSV，请使用 UTF-8 编码后重试");}
+  });
 };
+el("data").oninput=()=>{invalidateRead();el("file").value="";};
+el("fields").oninput=invalidateRead;
 el("open").onclick=()=>{
+  invalidateRead();
   if(order)fill(Object.keys(settings).map(k=>order[k]),[header,...order.boxes.map(b=>keys.map(k=>b[k]).join(","))].join("\n"));
   el("editor").showModal();
 };
-el("cancel").onclick=()=>el("editor").close();
+el("cancel").onclick=()=>{invalidateRead();el("editor").close();};
+el("editor").oncancel=invalidateRead;
 async function calculate(){
+  if(el("submit").disabled)return;
   const draft=readOrder();
+  const current=++revision;
   el("submit").disabled=true;
   try{
     const result=await post("/api/analyze",draft);
+    if(current!==revision)return;
     order=draft;
     examined=result.examined;
     plans=[result.initial,...result.options];
     el("message").textContent="";
     el("editor").close();
     select(0);
-  }finally{el("submit").disabled=false;}
+  }catch(err){
+    if(current===revision)throw err;
+  }finally{if(current===revision)el("submit").disabled=false;}
 }
 el("form").onsubmit=e=>{
   e.preventDefault();
@@ -158,4 +216,7 @@ el("save").onclick=async()=>{
   }catch(err){el("message").textContent="保存失败，请重试。"+err.message;}
   finally{saving=false;el("save").disabled=false;}
 };
-sample(false).then(calculate).catch(err=>el("message").textContent=err.message);
+sample(false).then(loaded=>{
+  if(loaded)return calculate();
+  if(!el("editor").open)el("message").textContent=el("error").textContent;
+}).catch(err=>el("message").textContent=err.message);

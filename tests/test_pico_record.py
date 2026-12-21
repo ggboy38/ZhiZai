@@ -131,5 +131,5 @@ def test_cli_invalid_input(tmp_path):
 def test_blank_template_cannot_certify_any_checks():
     doc = Path(__file__).resolve().parents[1] / "docs/pico-真机验收记录.md"
     template = json.loads(doc.read_text(encoding="utf-8").split("```json")[1].split("```")[0])
-    assert template["checks"] == dict.fromkeys(CHECKS, {"pass": None})
+    assert template["checks"] == {key: {"pass": None} for key in CHECKS}
     assert validate(template)
