@@ -1,0 +1,185 @@
+{
+  "plan_id": "4738ebd12d89acff56777ae7eb48986fd069dc3e7e99652eb86d52fce7218f46",
+  "layout": "stack",
+  "task_id": "4738ebd12d89acff56777ae7eb48986fd069dc3e7e99652eb86d52fce7218f46-stack-stack-1",
+  "version": "stack-1",
+  "status": "READY",
+  "reason": "",
+  "barrier": {
+    "center": [
+      0,
+      0.12,
+      0.4
+    ],
+    "size": [
+      0.04,
+      0.24,
+      0.2
+    ]
+  },
+  "limits": {
+    "layers": 3,
+    "column_kg": 6,
+    "top_load_kg": 4,
+    "clearance_mm": 30,
+    "max_height_mm": 330,
+    "max_box_kg": 3,
+    "feed_slots": 6
+  },
+  "targets": [
+    {
+      "code": "C05",
+      "kg": 3,
+      "stop": 3,
+      "source": 4,
+      "column": 0,
+      "layer": 1,
+      "support": "",
+      "travel_mm": 380,
+      "size": [
+        0.16,
+        0.11,
+        0.18
+      ],
+      "feed": [
+        -0.34,
+        0.055,
+        0.495
+      ],
+      "goal": [
+        0.22,
+        0.055,
+        0.4
+      ]
+    },
+    {
+      "code": "C04",
+      "kg": 2,
+      "stop": 2,
+      "source": 3,
+      "column": 0,
+      "layer": 2,
+      "support": "C05",
+      "travel_mm": 370,
+      "size": [
+        0.15,
+        0.1,
+        0.17
+      ],
+      "feed": [
+        -0.52,
+        0.05,
+        0.495
+      ],
+      "goal": [
+        0.22,
+        0.16,
+        0.4
+      ]
+    },
+    {
+      "code": "C02",
+      "kg": 3,
+      "stop": 3,
+      "source": 1,
+      "column": 1,
+      "layer": 1,
+      "support": "",
+      "travel_mm": 380,
+      "size": [
+        0.16,
+        0.11,
+        0.18
+      ],
+      "feed": [
+        -0.34,
+        0.055,
+        0.295
+      ],
+      "goal": [
+        0.46,
+        0.055,
+        0.4
+      ]
+    },
+    {
+      "code": "C03",
+      "kg": 2,
+      "stop": 2,
+      "source": 2,
+      "column": 1,
+      "layer": 2,
+      "support": "C02",
+      "travel_mm": 370,
+      "size": [
+        0.15,
+        0.1,
+        0.17
+      ],
+      "feed": [
+        -0.16,
+        0.05,
+        0.295
+      ],
+      "goal": [
+        0.46,
+        0.16,
+        0.4
+      ]
+    },
+    {
+      "code": "C06",
+      "kg": 1,
+      "stop": 1,
+      "source": 5,
+      "column": 0,
+      "layer": 3,
+      "support": "C04",
+      "travel_mm": 350,
+      "size": [
+        0.14,
+        0.08,
+        0.16
+      ],
+      "feed": [
+        -0.16,
+        0.04,
+        0.495
+      ],
+      "goal": [
+        0.22,
+        0.25,
+        0.4
+      ]
+    },
+    {
+      "code": "C01",
+      "kg": 1,
+      "stop": 1,
+      "source": 0,
+      "column": 1,
+      "layer": 3,
+      "support": "C03",
+      "travel_mm": 400,
+      "size": [
+        0.14,
+        0.08,
+        0.16
+      ],
+      "feed": [
+        -0.52,
+        0.04,
+        0.295
+      ],
+      "goal": [
+        0.46,
+        0.25,
+        0.4
+      ]
+    }
+  ],
+  "states": 3453,
+  "peak_mm": 290,
+  "imbalance_kg": 0,
+  "estimated_mm": 13191
+}

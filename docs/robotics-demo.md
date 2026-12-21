@@ -1,5 +1,7 @@
 # 双箱工位操作与验收
 
+本页保留双箱基准流程。v0.6 的 3–6 箱多层任务见 [多箱工位](batch-cell.md)。
+
 ## 最短路径
 
 1. 解压 Windows 包，保留同级 DLL 和数据目录。双击 ZhiZai.exe 后点 ROBOT LAB，或执行 `.\ZhiZai.exe -robot`。不填方案编号时，自动载入合成双箱。单击 AUTO，观察吸盘逐箱搬运，完成后应显示 Success 2/2。PLAY 会重置并按原指令复验。

@@ -187,7 +187,68 @@ namespace ZhiZai.Robotics
                 while(auto.running) planner.Step(auto);
                 Expect(auto.phase==Phase.Success && auto.clip.result.blocks==0,layout+auto.status);
             }
+            CheckBatch();
             Debug.Log("ROBOT_BASIC_OK GUARD_REPLAY_OK AUTO_OK");
+        }
+
+        public static void CheckBatch()
+        {
+            string raw=Resources.Load<TextAsset>("BatchTask").text;
+            string key=JsonUtility.FromJson<Batch>(raw).plan_id;
+            var task=Batch.Parse(raw,key);
+            var snapshot=PlanSnapshot.Parse(Resources.Load<TextAsset>("BatchPlan").text);
+            var c=new Cell(snapshot,"stack",task);
+            var s=new Session(c,key);
+            var planner=new Planner();
+            s.Begin("auto");
+            while(s.running) planner.Step(s);
+            Expect(s.phase==Phase.Success && c.index==6 && s.clip.result.blocks==0,
+                $"batch {c.index} {planner.stage} {s.status} at {c.tool.position:F4}");
+            foreach(var b in c.items)
+                Expect(Vector3.Distance(b.pose.position,b.goal)<.0001f,"stack drift");
+            var clip=JsonUtility.FromJson<Clip>(JsonUtility.ToJson(s.clip));
+            VerifyClip(s,clip);
+            Expect(c.tool.position.y>=c.items[5].travel-.0001f,"missing final retreat");
+            Debug.Log($"STACK_REPLAY_OK boxes={s.cell.index} ticks={s.ticks} path={c.distance:F3}");
+            // A low payload crossing must be rejected atomically. Drive the
+            // same solver and gripper that a manual takeover uses.
+            c.Reset();
+            void MoveTo(Vector3 target)
+            {
+                for(int i=0;i<350 && Vector3.Distance(c.tool.position,target)>.0001f;i++)
+                {
+                    string error=c.Move(new Pose(Vector3.MoveTowards(c.tool.position,target,.005f),Quaternion.identity));
+                    Expect(error==null,"negative setup "+error);
+                }
+                Expect(Vector3.Distance(c.tool.position,target)<.0001f,"setup timeout");
+            }
+            var pickup=c.current.Contact(false);
+            MoveTo(new Vector3(pickup.x,.38f,pickup.z));
+            MoveTo(pickup);
+            Expect(c.Toggle()==null,"test seal");
+            MoveTo(new Vector3(pickup.x,.30f,pickup.z));
+            string blocked=null;
+            for(int j=0;j<120 && blocked==null;j++)
+            {
+                var prev=c.tool;
+                var box=c.current.pose;
+                blocked=c.Move(new Pose(prev.position+Vector3.right*.005f,Quaternion.identity));
+                if(blocked!=null) Expect(c.tool.position==prev.position && c.current.pose.position==box.position &&
+                    c.holding,"collision committed partial state");
+            }
+            Expect(blocked=="PAYLOAD_BARRIER","low crossing "+blocked);
+            c.Reset();
+            int next=Array.FindIndex(c.items,b=>b.layer==2);
+            var second=c.items[next];
+            // Feed a corrupted manifest, keeping the order itself valid.
+            var corrupt=Batch.Parse(raw,key);
+            corrupt.targets[next].support="MISSING";
+            try { _=new Cell(snapshot,"stack",corrupt);Expect(false,"unsupported layer"); }
+            catch(ArgumentException ex){Expect(ex.Message.Contains("STACK SUPPORT"),"support rejected");}
+            Debug.Log("STACK_INTERLOCK_OK "+blocked+" "+second.code);
+            task.targets[1].source=task.targets[0].source;
+            try { _=new Cell(snapshot,"stack",task);Expect(false,"duplicate feed accepted"); }
+            catch(ArgumentException ex){ Expect(ex.Message=="STACK SOURCE","source rejected"); }
         }
     }
 }

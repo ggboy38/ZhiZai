@@ -1,0 +1,14 @@
+{
+  "choice": 0,
+  "order": {
+    "length": 60, "width": 40, "height": 32, "capacity": 15, "lanes": 2,
+    "boxes": [
+      {"code":"C01","lane":1,"length":16,"width":14,"height":8,"kg":1,"stop":1},
+      {"code":"C02","lane":1,"length":18,"width":16,"height":11,"kg":3,"stop":3},
+      {"code":"C03","lane":1,"length":17,"width":15,"height":10,"kg":2,"stop":2},
+      {"code":"C04","lane":2,"length":17,"width":15,"height":10,"kg":2,"stop":2},
+      {"code":"C05","lane":2,"length":18,"width":16,"height":11,"kg":3,"stop":3},
+      {"code":"C06","lane":2,"length":16,"width":14,"height":8,"kg":1,"stop":1}
+    ]
+  }
+}

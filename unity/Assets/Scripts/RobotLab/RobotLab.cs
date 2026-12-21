@@ -25,6 +25,8 @@ namespace ZhiZai.Robotics
         bool follow;
         Pose hand;
         PlanSnapshot snapshot;
+        Batch batch;
+        bool builtin;
         readonly List<XRInputSubsystem> subs=new List<XRInputSubsystem>();
         string Mode => xr ? "vr" : "desktop";
         string TaskKey => plan+"-"+layout+"-"+sim.cell.config.version;
@@ -46,10 +48,8 @@ namespace ZhiZai.Robotics
                 (server.Scheme=="http" || server.Scheme=="https") && server.UserInfo=="" &&
                 server.AbsolutePath=="/" && server.Query=="" && server.Fragment=="")
                 url=server.GetLeftPart(UriPartial.Authority);
-            var sample=Resources.Load<TextAsset>("CellPlan").text;
-            plan=JsonUtility.FromJson<Key>(sample).id;
-            snapshot=PlanSnapshot.Parse(sample);
-            Switch("plain");
+            builtin=id.Length==0;
+            Sample(builtin && Array.IndexOf(args,"-stack")>=0);
             if (id.Length>0)
             {
                 valid=false;
@@ -60,9 +60,18 @@ namespace ZhiZai.Robotics
             else message="LOCAL SAMPLE";
         }
 
+        void Sample(bool stack)
+        {
+            string json=Resources.Load<TextAsset>(stack?"BatchPlan":"CellPlan").text;
+            plan=JsonUtility.FromJson<Key>(json).id;
+            snapshot=PlanSnapshot.Parse(json);
+            batch=stack ? Batch.Parse(Resources.Load<TextAsset>("BatchTask").text,plan) : null;
+            Switch(stack?"stack":"plain");
+        }
+
         void Switch(string scene)
         {
-            var next=new Cell(snapshot,scene);
+            var next=new Cell(snapshot,scene,batch);
             sim?.Stop();
             view?.Dispose(); layout=scene;
             sim=new Session(next,plan);
@@ -75,21 +84,52 @@ namespace ZhiZai.Robotics
         IEnumerator Load()
         {
             busy=true;message="LOADING";
+            bool online=false;
+            string json=null,recipe=null;
             using(var req=UnityWebRequest.Get(url+"/api/plans/"+plan))
             {
                 req.timeout=6;
                 yield return req.SendWebRequest();
-                bool online=req.result==UnityWebRequest.Result.Success;
+                online=req.result==UnityWebRequest.Result.Success;
                 try
                 {
-                    if (!online && !File.Exists(cache)) throw new IOException("PLAN UNAVAILABLE");
-                    string json=online ? req.downloadHandler.text : File.ReadAllText(cache);
+                    if (!online && (req.responseCode>0 || !File.Exists(cache)))
+                        throw new IOException("PLAN UNAVAILABLE");
+                    json=online ? req.downloadHandler.text : File.ReadAllText(cache);
                     snapshot=PlanSnapshot.Parse(json);
-                    Switch(layout);
-                    if (online) File.WriteAllText(cache,json);
+                }
+                catch(Exception ex) {json=null;valid=false;message=ex.Message;}
+            }
+            bool stack=json!=null && snapshot.plan.boxes.Length>=3;
+            if(stack && online)
+            {
+                using(var task=UnityWebRequest.Get(url+"/api/robotics/tasks/"+plan+"-stack-stack-1"))
+                {
+                    task.timeout=8;
+                    yield return task.SendWebRequest();
+                    if(task.result==UnityWebRequest.Result.Success) recipe=task.downloadHandler.text;
+                }
+            }
+            if(json!=null)
+            {
+                try
+                {
+                    if(stack && !online && File.Exists(cache+".stack")) recipe=File.ReadAllText(cache+".stack");
+                    if(stack && recipe==null) throw new IOException("CREATE STACK TASK IN WEB");
+                    batch=stack ? Batch.Parse(recipe,plan) : null;
+                    Switch(stack?"stack":"plain");
                     message=online ? "CONNECTED" : "CACHED PLAN";
                 }
                 catch(Exception ex) {valid=false;message=ex.Message;}
+                if(valid && online)
+                {
+                    try
+                    {
+                        if(stack) File.WriteAllText(cache+".stack",recipe);
+                        File.WriteAllText(cache,json);
+                    }
+                    catch(IOException){message="CACHE WRITE FAILED";}
+                }
             }
             busy=false;
             if (smoke)
@@ -137,9 +177,10 @@ namespace ZhiZai.Robotics
             if(url==null) {message="CHECK SERVER";yield break;}
             busy=true; uploaded=false;message="SYNCING";
             bool ok=false;
-            if (plan==JsonUtility.FromJson<Key>(Resources.Load<TextAsset>("CellPlan").text).id)
+            bool stack=layout=="stack";
+            if (plan==JsonUtility.FromJson<Key>(Resources.Load<TextAsset>(stack?"BatchPlan":"CellPlan").text).id)
             {
-                yield return Post("sample","{}",v=>ok=v);
+                yield return Post(stack?"batch-sample":"sample","{}",v=>ok=v);
                 if(!ok){busy=false;yield break;}
             }
             yield return Post("tasks","{\"plan_id\":\""+plan+"\",\"layout\":\""+layout+"\"}",v=>ok=v);
@@ -150,7 +191,7 @@ namespace ZhiZai.Robotics
             foreach(string file in files)
             {
                 var clip=Archive.Read(file);
-                bool full=clip.frames.Count>0 && clip.result.mode!="replay";
+                bool full=clip.frames.Count>0 && (stack || clip.result.mode!="replay");
                 yield return Post("tasks/"+TaskKey+(full?"/demonstrations":"/runs"),
                     full?File.ReadAllText(file):JsonUtility.ToJson(clip.result),v=>ok=v);
                 if(!ok){busy=false;yield break;}
@@ -191,11 +232,17 @@ namespace ZhiZai.Robotics
                         if (sim.running || sim.phase==Phase.Paused || sim.phase==Phase.Assist) break;
                         if (!File.Exists(last)) {message="NO SUCCESSFUL CLIP";break;}
                         sim.Play(Archive.Read(File.ReadAllText(last)));break;
+                    case "BATCH":
+                        if(builtin && (sim.phase==Phase.Ready || sim.phase==Phase.Success || sim.phase==Phase.Failed))
+                        { Sample(layout!="stack");message="LOCAL SAMPLE"; }
+                        break;
                     case "SCENE":
                         if (sim.phase==Phase.Ready || sim.phase==Phase.Success || sim.phase==Phase.Failed)
                         {
-                            Switch(layout=="plain" ? "guard" : layout=="guard" ? "east" :
-                                layout=="east" ? "west" : "plain");message="";
+                            if(builtin && (layout=="west" || layout=="stack")) Sample(layout=="west");
+                            else if(layout!="stack") Switch(layout=="plain" ? "guard" : layout=="guard" ? "east" :
+                                layout=="east" ? "west" : "plain");
+                            message=layout=="stack" && !builtin?"STACK TASK LOCKED":"";
                         }
                         break;
                     case "SYNC": if (!sim.running) StartCoroutine(Sync());break;
@@ -277,6 +324,13 @@ namespace ZhiZai.Robotics
             Pose p=c.tool;
             if (sim.phase==Phase.Auto) {AutoStep();return;}
             if (sim.phase==Phase.Replay || c.settling>0) {sim.Advance("hold",p);grasp=false;return;}
+            if(c.clearing)
+            {
+                grasp=false;
+                var up=new Pose(Vector3.MoveTowards(c.tool.position,c.Dock.position,.003f),Quaternion.identity);
+                sim.Advance("move",up);
+                return;
+            }
             if (grasp)
             {
                 var dock=c.Dock;
@@ -323,6 +377,8 @@ namespace ZhiZai.Robotics
             }
             var c=sim.cell;
             string target=c.done ? "COMPLETE" : (c.holding?"PLACE  ":"PICK  ")+c.current.code;
+            if(c.clearing) target="RETRACT";
+            else if(c.stacked && !c.done) target+="  "+(c.current.column==0?"A":"B")+c.current.layer;
             var delta=c.done ? Vector3.zero : c.Dock.position-c.tool.position;
             if(!valid) view.Draw(Phase.Failed,"INPUT BLOCKED",message,"","","");
             else view.Draw(sim.phase,$"{layout.ToUpper()}  /  {sim.phase}    {c.index}/{c.items.Length}",
@@ -336,6 +392,7 @@ namespace ZhiZai.Robotics
             if (xr || smoke) return;
             GUILayout.BeginArea(new Rect(0,Screen.height-76,Screen.width,76),GUI.skin.box);
             GUILayout.BeginHorizontal();
+            if(builtin && GUILayout.Button(layout=="stack"?"TWO BOX":"BATCH",GUILayout.Height(29))) Button("BATCH");
             foreach (string k in new[]{"AUTO","TAKE","TEACH","STOP","PLAY","RESET","PAUSE","SCENE","SYNC","BACK"})
                 if (GUILayout.Button(k,GUILayout.Height(29))) Button(k);
             GUILayout.EndHorizontal();

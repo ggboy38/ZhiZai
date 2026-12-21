@@ -14,7 +14,7 @@ namespace ZhiZai.Robotics
             if (s.phase!=Phase.Auto) return;
             var c=s.cell;
             var b=c.current;
-            Vector3 high(Vector3 p) => new Vector3(p.x,c.config.travel,p.z);
+            Vector3 high(Vector3 p) => new Vector3(p.x,c.stacked ? b.travel : c.config.travel,p.z);
             Vector3 source=b.Contact(false),target=b.Contact(true);
             switch(stage)
             {

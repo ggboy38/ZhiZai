@@ -1,6 +1,6 @@
 [project]
 name = "zhizai"
-version = "0.4.1"
+version = "0.6.0"
 description = "Multi-stop loading and unloading rehearsal"
 requires-python = ">=3.12,<3.13"
 dependencies = ["fastapi>=0.115,<1","uvicorn>=0.32,<1"]

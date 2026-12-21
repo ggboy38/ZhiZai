@@ -7,11 +7,12 @@ from pydantic import Field, model_validator
 
 from app.planning import StrictModel
 from app.robotics.audit import HOME, forward, matches, relative
+from app.robotics.stack import VERSION, audit_load, describe_stack
 
 RESOURCES = Path(__file__).resolve().parents[2] / "unity/Assets/Resources"
 CELL = json.loads((RESOURCES / "Cell.json").read_text(encoding="utf-8"))
 Key = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
-Layout = Literal["plain", "guard", "east", "west"]
+Layout = Literal["plain", "guard", "east", "west", "stack"]
 Number = Annotated[float, Field(allow_inf_nan=False, ge=-4, le=4)]
 Pose = Annotated[list[Number], Field(min_length=7, max_length=7)]
 MAX_TICKS = 5400
@@ -23,10 +24,13 @@ class Task(StrictModel):
 
     @property
     def key(self):
-        return f"{self.plan_id}-{self.layout}-{CELL['version']}"
+        version = VERSION if self.layout == "stack" else CELL["version"]
+        return f"{self.plan_id}-{self.layout}-{version}"
 
 
 def describe(request, snapshot):
+    if request.layout == "stack":
+        return describe_stack(request, snapshot)
     order = snapshot["order"]
     boxes = sorted(snapshot["plan"]["boxes"], key=lambda b: (b["lane"], b["x"]))
     lane = order["width"] / order["lanes"]
@@ -78,7 +82,7 @@ class Result(Task):
     blocks: int = Field(ge=0, le=MAX_TICKS)
     takeovers: int = Field(ge=0, le=MAX_TICKS)
     path_m: float = Field(allow_inf_nan=False, ge=0, le=2000)
-    placed: int = Field(ge=0, le=2)
+    placed: int = Field(ge=0, le=6)
     reason: str = Field(max_length=128)
 
     def check(self, task):
@@ -109,7 +113,7 @@ class Frame(StrictModel):
     op: Literal["move", "close", "open", "hold"]
     fault: str = Field(max_length=96)
     held: str = Field(max_length=20)
-    cargo: list[Number] = Field(min_length=7, max_length=14)
+    cargo: list[Number] = Field(min_length=7, max_length=42)
 
     @model_validator(mode="after")
     def check_pose(self):
@@ -167,9 +171,11 @@ class Clip(StrictModel):
                 if held == item["code"]:
                     if not matches(relative(f.tcp, p), grasp):
                         raise ValueError("货物脱离吸盘")
+                    if r.layout == "stack":
+                        audit_load(items, positions, j, p, release=False)
+                    positions[j] = p
                 elif not matches(p, positions[j]):
                     raise ValueError("货物无约束移动")
-                positions[j] = p
             if not f.fault and f.op in ("open", "close"):
                 if next_box >= len(items) or bool(held) != (f.op == "open") or i - release < 9:
                     raise ValueError("抓放顺序不合法")
@@ -190,13 +196,31 @@ class Clip(StrictModel):
                         or abs(positions[next_box][6]) < 0.99984
                     ):
                         raise ValueError("未到达目标")
+                    if r.layout == "stack":
+                        audit_load(items, positions, next_box, positions[next_box], release=True)
                     next_box += 1
                     release = i
                     held = ""
             if f.held != held:
                 raise ValueError("货箱标识错误")
+            if r.layout == "stack" and next_box == len(items) and i > release:
+                target = items[-1]["goal"]
+                if (
+                    abs(f.tcp[0] - target[0]) > 0.0041
+                    or abs(f.tcp[2] - target[2]) > 0.0041
+                    or f.tcp[1] < last.tcp[1] - 0.00011
+                ):
+                    raise ValueError("末箱释放后须垂直退让")
             last = f
         if r.success and (held or next_box != len(items) or r.ticks - release < 9):
             raise ValueError("缺少释放或稳定期")
+        if r.layout == "stack" and r.placed != next_box - int(r.ticks - release < 9):
+            raise ValueError("堆叠计数与稳定期不一致")
+        if (
+            r.layout == "stack"
+            and r.success
+            and last.tcp[1] < items[-1]["travel_mm"] / 1000 - 0.00011
+        ):
+            raise ValueError("末箱退让高度不足")
         if abs(path - r.path_m) > 0.002 or (r.success and takeovers != r.takeovers):
             raise ValueError("轨迹与统计不一致")

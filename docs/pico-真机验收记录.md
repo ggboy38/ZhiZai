@@ -11,7 +11,7 @@
 5. 运行校验脚本。即使发生失败也保留记录和复现材料，去除敏感信息后归档。校验程序不会操作设备或判断录屏内容。
 
 ```powershell
-$apk = "../交付/ZhiZai-v0.4.1-PICO-dev.apk"
+$apk = "../交付/ZhiZai-v0.6.0-PICO-dev.apk"
 (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
 adb install -r $apk
 New-Item -ItemType Directory -Force local-data | Out-Null

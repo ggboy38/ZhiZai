@@ -18,6 +18,9 @@ namespace ZhiZai.Robotics
     public sealed class Parcel
     {
         public string code;
+        public int kg,stop,layer,column;
+        public Parcel support;
+        public float travel;
         public Vector3 size, start, goal;
         public Pose pose;
         public Vector3 Contact(bool target) => (target ? goal : start) + size.y*.5f*Vector3.up;
@@ -37,7 +40,7 @@ namespace ZhiZai.Robotics
     {
         public readonly CellConfig config;
         public readonly Parcel[] items;
-        public readonly bool guarded;
+        public readonly bool guarded,stacked;
         public readonly Bounds fence;
         public readonly string layout;
         public readonly float lateral;
@@ -46,23 +49,40 @@ namespace ZhiZai.Robotics
         public int settling {get; private set;}
         public float[] joints {get; private set;}
         public Pose tool => Arm.FK(joints);
-        public bool done => index==items.Length;
-        public Parcel current => done ? null : items[index];
+        public bool done => index==items.Length && (!stacked || tool.position.y>=items[index-1].travel-.0001f);
+        public bool clearing => index==items.Length && !done;
+        public Parcel current => done ? null : items[Math.Min(index,items.Length-1)];
         public float distance {get; private set;}
         Pose relative;
         readonly Vector3[] chain = new Vector3[6];
         static readonly Bounds Pedestal = new Bounds(Vector3.up*.115f,new Vector3(.13f,.23f,.13f));
+        static readonly Bounds[] Fixtures = {
+            new Bounds(new Vector3(.475f,.61f,.80f),new Vector3(.67f,.34f,.08f)),
+            new Bounds(new Vector3(.295f,.22f,.809f),new Vector3(.062f,.44f,.062f)),
+            new Bounds(new Vector3(.645f,.22f,.809f),new Vector3(.062f,.44f,.062f)),
+            new Bounds(new Vector3(-.66f,.267f,.785f),new Vector3(.068f,.534f,.068f))
+        };
+        static readonly Parcel Cup=new Parcel {size=new Vector3(.056f,.012f,.056f)};
 
-        public Cell(PlanSnapshot plan, string scene)
+        public Cell(PlanSnapshot plan, string scene,Batch batch=null)
         {
             _ = new Replay(plan);
             config=CellConfig.Read();
             layout=scene;
-            guarded=scene=="guard";
+            stacked=scene=="stack";
+            guarded=scene=="guard" || stacked;
             lateral=scene=="east" ? .035f : scene=="west" ? -.035f : 0;
             if (!guarded && scene!="plain" && scene!="east" && scene!="west")
                 throw new ArgumentException("UNKNOWN_LAYOUT");
             fence=new Bounds(CellConfig.V(config.barrier),CellConfig.V(config.barrierSize));
+            if(stacked)
+            {
+                if(batch==null) throw new ArgumentException("STACK TASK REQUIRED");
+                config.version=batch.version;
+                items=batch.Build(plan.plan.boxes);
+                Reset();
+                return;
+            }
             var boxes=plan.plan.boxes.OrderBy(b=>b.lane).ThenBy(b=>b.x).ToArray();
             if (boxes.Length>2 || boxes.Select(b=>b.lane).Distinct().Count()!=boxes.Length)
                 throw new ArgumentException("UNREACHABLE_TARGET: ONE SLOT PER LANE, MAX TWO");
@@ -101,6 +121,27 @@ namespace ZhiZai.Robotics
             return obstacle.IntersectRay(new Ray(a,b-a),out float d) && d<=(a-b).magnitude;
         }
 
+        // Only a flat, correctly aligned box may touch its assigned support.
+        // This exception never permits penetration or side contact.
+        static bool Supported(Parcel box,Pose pose)
+        {
+            Vector3 delta=pose.position-box.goal;
+            float top=0;
+            var baseBox=box.support;
+            var load=box.Envelope(pose);
+            if(baseBox!=null)
+            {
+                var under=baseBox.Envelope(baseBox.pose);
+                top=under.max.y;
+                if(load.min.x<under.min.x-.0001f || load.max.x>under.max.x+.0001f ||
+                   load.min.z<under.min.z-.0001f || load.max.z>under.max.z+.0001f) return false;
+            }
+            return Mathf.Abs(delta.x)<=.0009f && Mathf.Abs(delta.z)<=.0009f &&
+                Mathf.Abs(delta.y)<=.0009f && Mathf.Abs(load.min.y-top)<=.00008f &&
+                Mathf.Abs(pose.rotation.x)<.00015f && Mathf.Abs(pose.rotation.y)<.00015f &&
+                Mathf.Abs(pose.rotation.z)<.00015f;
+        }
+
         // Swept links are sampled in joint space; each shape is conservative
         // at the sample. Never publish a partially checked motion.
         string Check(float[] q,out Pose payload)
@@ -114,13 +155,17 @@ namespace ZhiZai.Robotics
                 if (load.min.y<-.0001f) return "PAYLOAD_DECK";
                 if (load.Intersects(Pedestal)) return "PAYLOAD_BASE";
                 if (guarded && load.Intersects(fence)) return "PAYLOAD_BARRIER";
+                foreach(var obstacle in Fixtures)
+                    if(load.Intersects(obstacle)) return "PAYLOAD_FIXTURE";
                 foreach (var other in items)
-                    if (other!=current && load.Intersects(other.Envelope(other.pose)))
+                    if (other!=current && load.Intersects(other.Envelope(other.pose)) &&
+                        !(other==current.support && Supported(current,payload)))
                         return "PAYLOAD_"+other.code;
             }
             var stemEnd=p.position+p.rotation*Vector3.up*.021f;
-            var pad= new Parcel { size=new Vector3(.056f,.012f,.056f) };
-            var foot=pad.Envelope(new Pose(p.position+p.rotation*Vector3.up*.006f,p.rotation));
+            var foot=Cup.Envelope(new Pose(p.position+p.rotation*Vector3.up*.006f,p.rotation));
+            foreach(var obstacle in Fixtures)
+                if(foot.Intersects(obstacle)) return "TOOL_FIXTURE";
             if (foot.min.y<-.0001f || foot.Intersects(Pedestal)) return "TOOL_BASE";
             if (guarded && foot.Intersects(fence)) return "TOOL_BARRIER";
             if (Hits(chain[1],chain[2],.038f,foot)) return "FOREARM_CUP";
@@ -135,6 +180,8 @@ namespace ZhiZai.Robotics
                 if (Mathf.Min(a.y,end.y)<radius) return "LINK_DECK";
                 if (i>0 && Hits(a,end,radius,Pedestal)) return "LINK_BASE";
                 if (guarded && Hits(a,end,radius,fence)) return "LINK_BARRIER";
+                foreach(var obstacle in Fixtures)
+                    if(Hits(a,end,radius,obstacle)) return "LINK_FIXTURE";
                 if (holding && Hits(a,end,radius,load)) return "LINK_PAYLOAD";
                 foreach(var b in items)
                     if (!(holding && b==current) && Hits(a,end,radius,b.Envelope(b.pose)))
@@ -154,6 +201,9 @@ namespace ZhiZai.Robotics
         public string Move(Pose goal)
         {
             if (done || settling>0) return "BUSY";
+            if(clearing && (Mathf.Abs(goal.position.x-current.goal.x)>.004f ||
+                Mathf.Abs(goal.position.z-current.goal.z)>.004f || goal.position.y<tool.position.y-.0001f))
+                return "RETRACT_VERTICAL";
             string err=Arm.Solve(goal,out var requested);
             if (err!=null) return err;
             float largest=0;
@@ -161,6 +211,15 @@ namespace ZhiZai.Robotics
             if (largest>Mathf.PI) return "BRANCH_CHANGE";
             float scale=Mathf.Min(1,Arm.Rate*Arm.Dt/Mathf.Max(largest,1e-7f));
             int n=Mathf.Max(1,Mathf.CeilToInt(largest*scale/.004f));
+            if(stacked)
+            {
+                // Triangle inequality for all axes, including the payload
+                // corner radius. Limit sampled travel to ~2 mm per substep.
+                float arc=0;
+                for(int j=0;j<6;j++)
+                    arc+=Mathf.Abs(requested[j]-joints[j])*(j<2 ? 1.15f : j==2 ? .72f : .32f);
+                n=Mathf.Max(n,Mathf.CeilToInt(arc*scale/.002f));
+            }
             var q=new float[6];
             Pose load=default;
             for(int s=1;s<=n;s++)
@@ -180,6 +239,8 @@ namespace ZhiZai.Robotics
         {
             get
             {
+                if(clearing) return new Pose(new Vector3(current.goal.x,current.travel,current.goal.z),
+                    Quaternion.identity);
                 if(!holding) return new Pose(current.Contact(false),Quaternion.identity);
                 var r=Quaternion.Inverse(relative.rotation);
                 return new Pose(current.goal-r*relative.position,r);
@@ -188,7 +249,7 @@ namespace ZhiZai.Robotics
 
         public string Toggle()
         {
-            if (done || settling>0) return "BUSY";
+            if (done || clearing || settling>0) return "BUSY";
             var p=tool;
             if (!holding)
             {
@@ -208,7 +269,8 @@ namespace ZhiZai.Robotics
             return null;
         }
 
-        bool Placed() => Vector3.Distance(current.pose.position,current.goal)<.012f &&
+        bool Placed() => stacked ? Supported(current,current.pose) :
+            Vector3.Distance(current.pose.position,current.goal)<.012f &&
             Mathf.Abs(current.Envelope(current.pose).min.y)<.0015f &&
             Quaternion.Angle(current.pose.rotation,Quaternion.identity)<2;
 
