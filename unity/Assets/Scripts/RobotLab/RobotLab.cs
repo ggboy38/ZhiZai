@@ -314,7 +314,7 @@ namespace ZhiZai.Robotics
             var c=sim.cell;
             string target=c.done ? "COMPLETE" : (c.holding?"PLACE  ":"PICK  ")+c.current.code;
             var delta=c.done ? Vector3.zero : c.Dock.position-c.tool.position;
-            view.Draw(!valid ? "INPUT BLOCKED   /   "+message : 
+            view.Draw(!valid ? "INPUT BLOCKED   /   "+message :
                 $"ZHIZAI    /    {layout.ToUpper()}     {sim.phase}   {c.index}/{c.items.Length}    {target}\n"+
                 $"XYZ mm   {delta.x*1000:F0}   {delta.y*1000:F0}   {delta.z*1000:F0}      {sim.status}\n"+
                 $"{plan.Substring(0,8)}    {sim.ticks/30f:F1}s    {message}");
