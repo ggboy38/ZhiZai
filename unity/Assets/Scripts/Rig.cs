@@ -109,7 +109,7 @@ namespace ZhiZai
             pressed = trigger;
         }
 
-        private static bool Pose(InputDevice device, out Vector3 pos, out Quaternion rot)
+        public static bool Pose(InputDevice device, out Vector3 pos, out Quaternion rot)
         {
             bool havePosition = device.TryGetFeatureValue(CommonUsages.devicePosition, out pos);
             bool haveRotation = device.TryGetFeatureValue(CommonUsages.deviceRotation, out rot);

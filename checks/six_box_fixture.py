@@ -4,7 +4,7 @@ import csv
 import json
 from pathlib import Path
 
-from app.main import ROOT, app
+from app.main import PLAN_VERSION, ROOT
 from app.planning import Order, analyze
 
 FIXTURE = ROOT / "unity" / "Assets" / "Resources" / "SixBox.json"
@@ -25,7 +25,7 @@ def six_box_plan():
         ]
     order = Order(length=300, width=80, height=80, capacity=200, lanes=1, boxes=boxes)
     return {
-        "version": app.version,
+        "version": PLAN_VERSION,
         "order": order.model_dump(),
         "choice": 2,
         "plan": analyze(order)["options"][1],

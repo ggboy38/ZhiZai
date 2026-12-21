@@ -150,7 +150,10 @@ el("save").onclick=async()=>{
     const label = document.createElement("label");
     label.textContent = "Unity 方案编号";
     label.append(code);
-    el("message").replaceChildren(label, link);
+    const robot=document.createElement("a");
+    robot.href="robot.html?plan="+id;
+    robot.textContent="生成机器人任务 →";
+    el("message").replaceChildren(label, link, robot);
     link.click();
   }catch(err){el("message").textContent="保存失败，请重试。"+err.message;}
   finally{saving=false;el("save").disabled=false;}

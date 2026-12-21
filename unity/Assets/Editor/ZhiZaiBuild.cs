@@ -83,7 +83,7 @@ public static class ZhiZaiBuild
         Prepare();
         PlayerSettings.productName = "ZhiZai";
         PlayerSettings.companyName = "ZhiZai";
-        PlayerSettings.bundleVersion = "0.2.0";
+        PlayerSettings.bundleVersion = "0.4.0";
         PlayerSettings.defaultScreenWidth = 1366;
         PlayerSettings.defaultScreenHeight = 768;
         PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
@@ -97,6 +97,7 @@ public static class ZhiZaiBuild
     [MenuItem("ZhiZai/Check Offline Replay")]
     public static void Check()
     {
+        ZhiZai.Robotics.RobotTest.Basics();
         var data = PlanSnapshot.Parse(File.ReadAllText("Assets/Resources/SixBox.json"));
         var replay = new Replay(data);
         if (replay.Count != 8 || Math.Abs(data.plan.offset - 17.5f) > .001f)

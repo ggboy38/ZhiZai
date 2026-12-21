@@ -16,8 +16,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 
 from app.planning import Order, StrictModel, analyze
+from app.robotics.api import router
 
-app = FastAPI(title="智载空间", version="0.2.0")
+app = FastAPI(title="智载空间", version="0.4.0")
+PLAN_VERSION = "0.2.0"  # Stable content identifiers across client releases
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -51,7 +53,7 @@ def confirm(selection: Selection):
     options = [result["initial"], *result["options"]]
     if selection.choice >= len(options):
         raise HTTPException(422, "请重新选择方案")
-    record = {"version": app.version, **selection.model_dump(), "plan": options[selection.choice]}
+    record = {"version": PLAN_VERSION, **selection.model_dump(), "plan": options[selection.choice]}
     payload = json.dumps(record, sort_keys=True, ensure_ascii=False)
     digest = hashlib.sha256(payload.encode()).hexdigest()
     with closing(database()) as db, db:
@@ -109,4 +111,5 @@ def manifest(plan_id: str):
     )
 
 
+app.include_router(router(database, read_plan, lambda data: confirm(Selection(**data))))
 app.mount("/", StaticFiles(directory=ROOT / "web", html=True))

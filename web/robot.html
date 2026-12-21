@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>机器人作业 · 智载空间</title><link rel="stylesheet" href="style.css">
+<style>
+#plan{width:100%;padding:12px;font:14px monospace;border:1px solid #cddbe1;border-radius:6px}
+section{margin-top:18px} .pad{padding:22px}.scroll{overflow:auto}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px}
+table{border-collapse:collapse;width:100%;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:14px}
+td,th{padding:14px 20px;border-top:1px solid var(--line)}th{background:#f5f9fb;color:#51697a;font-weight:500}
+#note{color:var(--blue);overflow-wrap:anywhere;margin-bottom:0}#note.bad{color:#ab381a}
+#history{max-width:58%}#summary{white-space:pre-line;font:14px/1.9 monospace}
+@media(max-width:720px){.grid{grid-template-columns:1fr}.bar,.top{flex-wrap:wrap}#history{max-width:100%}.section{display:none}}
+</style><script type="module" src="robot.js"></script></head>
+<body><header><div class="brand"><span class="cube">◈</span> 智载空间</div><span class="section">机器人作业</span><a class="version" href="/">返回配载工作台</a></header>
+<main>
+<div class="top"><div><small>仿真工位 01　/　六轴机械臂 · 真空吸盘</small><h1>装载任务与示教</h1></div>
+<button id="sample">使用双箱样例</button></div>
+<section class="viewer pad">
+<div class="grid"><input id="plan" aria-label="方案编号" placeholder="粘贴 Web 已确认的 64 位方案编号">
+<select id="layout" aria-label="场景"><option value="plain">标准工位</option><option value="guard">挡板接管</option><option value="east">供料后移 35 mm</option><option value="west">供料前移 35 mm</option></select>
+<button class="primary" id="create">创建任务</button></div>
+<p role="status" id="note">在 Unity 工作台输入同一方案编号，打开 Robot Lab。完成操作后点击 SYNC 上传。</p></section>
+<section class="viewer">
+<div class="bar"><strong>工位目标</strong><select id="history" aria-label="历史任务"></select></div>
+<div class="pad" id="summary">还没有可查看的任务。</div></section>
+<section class="viewer">
+<div class="bar"><strong>执行历史与轨迹</strong><button id="refresh">刷新记录</button></div>
+<div class="scroll"><table><thead><tr><th>记录时间 · UTC</th><th>控制方式</th><th>执行结果</th><th>放置</th><th>时长</th><th>路径</th><th>阻止指令</th><th>接管</th><th>轨迹</th></tr></thead><tbody id="records"></tbody></table></div></section>
+<footer>按最近 100 条显示。时长按 30 Hz 仿真步计算。结果来自客户端仿真，仅供训练复核。</footer>
+</main></body></html>
