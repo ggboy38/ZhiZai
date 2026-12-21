@@ -183,7 +183,7 @@ namespace ZhiZai.Robotics
 
         public static Clip Read(string file)
         {
-            if (new FileInfo(file).Length>6000000) throw new FormatException("SIZE_LIMIT");
+            if (new FileInfo(file).Length>12000000) throw new FormatException("SIZE_LIMIT");
             return JsonUtility.FromJson<Clip>(File.ReadAllText(file));
         }
     }

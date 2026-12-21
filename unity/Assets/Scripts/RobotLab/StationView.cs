@@ -92,13 +92,15 @@ namespace ZhiZai.Robotics
                 var shell=IndustrialModel.Bind("Carton",box);
                 shell.localScale=new Vector3(b.size.x/.16f,b.size.y/.12f,b.size.z/.2f);
                 Text(shell,new Vector3(.033f,-.043f,-.101f),b.code,.012f,true).color=new Color(.13f,.08f,.06f);
+                if(b.layer>1) continue;
                 foreach(int k in new[]{-1,1})
                 {
                     float x=b.goal.x,z=b.goal.z;
                     Part(root,"Slot",new Vector3(x+k*b.size.x*.5f,.001f,z),new Vector3(.005f,.002f,b.size.z),Mint);
                     Part(root,"Slot",new Vector3(x,.001f,z+k*b.size.z*.5f),new Vector3(b.size.x,.002f,.005f),Mint);
                 }
-                Text(root,new Vector3(b.goal.x,.003f,b.goal.z-b.size.z*.5f-.04f),b.code,.018f,true)
+                Text(root,new Vector3(b.goal.x,.003f,b.goal.z-b.size.z*.5f-.04f),
+                    c.stacked ? (b.column==0 ? "BAY A" : "BAY B") : b.code,.018f,true)
                     .transform.rotation=Quaternion.Euler(90,0,0);
             }
             for(int i=0;i<6;i++)
@@ -136,6 +138,7 @@ namespace ZhiZai.Robotics
             {
                 parcels[i].localPosition=cell.items[i].pose.position;
                 parcels[i].localRotation=cell.items[i].pose.rotation;
+                if(i>1) continue;
                 Vector3 p=parcels[i].localPosition;
                 Vector3 size=cell.items[i].size;
                 station.SetVector(i==0?"_Box0":"_Box1",new Vector4(p.x,p.z,size.x*.5f,size.z*.5f));

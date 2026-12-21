@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.routing import APIRoute
 
-from app.robotics.contract import CELL, Clip, Key, Result, Task, describe
+from app.robotics.contract import CELL, RESOURCES, Clip, Key, Result, Task, describe
 
 
 class BoundedRoute(APIRoute):
@@ -13,7 +13,13 @@ class BoundedRoute(APIRoute):
         inner = super().get_route_handler()
 
         async def bounded(request):
-            limit = 6_000_000 if request.url.path.endswith("/demonstrations") else 8192
+            limit = 8192
+            if request.url.path.endswith("/demonstrations"):
+                limit = (
+                    12_000_000
+                    if request.url.path.endswith("-stack-stack-1/demonstrations")
+                    else 6_000_000
+                )
             if request.method == "POST":
                 body = bytearray()
                 async for chunk in request.stream():
@@ -41,6 +47,12 @@ def router(database, read_plan, confirm_sample):
     @api.post("/sample")
     def sample():
         return confirm_sample(CELL["payload"])
+
+    @api.post("/batch-sample")
+    def batch_sample():
+        return confirm_sample(
+            json.loads((RESOURCES / "BatchOrder.json").read_text(encoding="utf-8"))
+        )
 
     @api.post("/tasks")
     def create(req: Task):
@@ -84,6 +96,8 @@ def router(database, read_plan, confirm_sample):
             task = lookup(db, task_id)
             if task["status"] != "READY":
                 raise HTTPException(409, "目标超出工作站范围")
+            if task["layout"] == "stack" and result.success and clip is None:
+                raise HTTPException(422, "多层作业完成记录必须提交完整轨迹")
             try:
                 (clip or result).check(task)
             except ValueError as e:

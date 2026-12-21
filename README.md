@@ -1,12 +1,18 @@
-# 智载空间 v0.4.1
+# 智载空间 v0.6.0
 
 [开发交接与未验证项](AGENTS.md) · [PICO 真机验收记录](docs/pico-真机验收记录.md) · [装车清单与导入规则](docs/清单字段说明.md)
 
 ## 机器人装载仿真
 
+使用 `ZhiZai.exe -robot -stack` 直接进入多箱码垛。按 **AUTO** 执行六箱两列三层，等待吸盘退出再确认 **Success 6/6**。**PLAY** 重新执行记录，**SYNC** 上传完整轨迹。桌面离线双箱场景可按 **BATCH** 进入，头显离线样例可用 **SCENE** 从 WEST 切换到 STACK。
+
+![Windows 六箱三层装载完成并回传记录](docs/stack-cell.png)
+
+[多箱工位约束、算法与实测](docs/batch-cell.md) · [Web 工位](http://127.0.0.1:8765/robot.html)
+
 Windows 默认仍进入配载工作台。点 **ROBOT LAB** 进入双箱单元，或用 `ZhiZai.exe -robot` 直接打开。点 **AUTO** 执行标准任务。点 **RESET → SCENE → AUTO** 在挡板前验证停机，**TAKE** 后可用六自由度手柄或键盘接管。**TEACH** 从初始位录制，放稳全部货箱后自动保存，**PLAY** 复验，**SYNC** 上传。
 
-启动本地服务后使用 [机器人作业](http://127.0.0.1:8765/robot.html) 创建任务和下载轨迹。工位只接受限定尺寸的一至两箱，原六箱与八箱订单继续用原工作台回放。Windows 已做脚本验证，PICO 开发包待真机测试。v0.5 学习实验独立于默认控制器。
+启动本地服务后使用机器人作业页创建任务和下载轨迹。双箱工位接受 1–2 箱，多层工位接受 3–6 个限定尺寸小件。原六箱货车和八箱大件继续用车辆工作台回放。Windows 已做脚本验证，PICO 开发包待真机测试。v0.5 学习实验独立于默认控制器。
 
 [演示与验证步骤](docs/robotics-demo.md) · [架构、记录协议和实验边界](docs/robotics-extension.md)
 
