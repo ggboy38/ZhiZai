@@ -41,6 +41,7 @@ def partial(task):
     pose = [0, 0.395, 0.46, 0, 0, 0, 1]
     frame = {
         "tick": 0,
+        "owner": "test",
         "op": "hold",
         "command": pose,
         "tcp": pose,

@@ -68,7 +68,7 @@ namespace ZhiZai.Robotics
             light.transform.SetParent(root,false);light.transform.rotation=Quaternion.Euler(55,-25,0);
             light.type=LightType.Directional;light.intensity=1.1f;
             ray=Line(.003f,Color.cyan); trace=Line(.0024f,new Color(.3f,.98f,.83f));
-            Part(root,"Deck",new Vector3(0,-.035f,.34f),new Vector3(1.47f,.07f,1.04f),Steel);
+            Part(root,"Deck",new Vector3(0,-.036f,.34f),new Vector3(1.47f,.07f,1.04f),Steel);
             Part(root,"Plinth",new Vector3(0,-.475f,.34f),new Vector3(1.28f,.81f,.78f),Dark);
             Part(root,"Feed",new Vector3(-.34f,-.006f,.405f),new Vector3(.55f,.012f,.52f),"2E485C");
             Part(root,"Pallet",new Vector3(.34f,-.006f,.405f),new Vector3(.55f,.012f,.52f),"245755");
@@ -116,7 +116,7 @@ namespace ZhiZai.Robotics
             }
             cursor=Part(root,"TCP goal",Vector3.zero,Vector3.one*.014f,Mint,PrimitiveType.Sphere);
             Part(root,"Panel",new Vector3(0,.70f,.81f),new Vector3(1.46f,.32f,.035f),Dark);
-            board=Text(root,new Vector3(-.69f,.835f,.787f),"",.032f);
+            board=Text(root,new Vector3(-.69f,.835f,.787f),"",.038f);
             string[] keys={"AUTO","TAKE","TEACH","STOP","PLAY","RESET","PAUSE","SCENE","SYNC","BACK"};
             for(int i=0;i<keys.Length;i++)
             {
@@ -138,7 +138,7 @@ namespace ZhiZai.Robotics
             }
             board.text=text;
             cursor.gameObject.SetActive(!cell.done);
-            if (!cell.done) cursor.localPosition=cell.current.Contact(cell.holding);
+            if (!cell.done) cursor.localPosition=cell.Dock.position;
             var tip=origin+cell.tool.position;
             if (cell.distance==0) trail.Clear();
             if (trail.Count==0 || (trace.GetPosition(trace.positionCount-1)-tip).sqrMagnitude>.000025f)

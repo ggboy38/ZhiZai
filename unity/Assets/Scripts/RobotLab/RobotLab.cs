@@ -20,7 +20,7 @@ namespace ZhiZai.Robotics
         string url,plan,layout="plain",message="",shot;
         readonly bool xr=Application.platform==RuntimePlatform.Android;
         bool trigger,grip,requireRelease,grasp,busy,valid,smoke;
-        float oldDt,angle=0,elev=19,range=2.08f;
+        float oldDt,angle=-26,elev=21,range=2.16f;
         Pose hand;
         PlanSnapshot snapshot;
         readonly List<XRInputSubsystem> subs=new List<XRInputSubsystem>();
@@ -98,7 +98,7 @@ namespace ZhiZai.Robotics
             try
             {
                 string file=Archive.Store(data);
-                if (data.result.success && data.result.mode!="replay")
+                if (data.result.success && data.result.mode!="replay" && !smoke)
                     File.WriteAllText(last,file);
                 message="LOCAL  /  SYNC TO UPLOAD";
                 if(!smoke) File.WriteAllText(file+".pending",TaskKey);
@@ -174,7 +174,7 @@ namespace ZhiZai.Robotics
                 switch(key)
                 {
                     case "AUTO": StartAuto();break;
-                    case "TAKE": sim.Take(Mode);break;
+                    case "TAKE": sim.Take(Mode);message="";break;
                     case "TEACH": sim.Begin(Mode);break;
                     case "STOP": sim.Stop();break;
                     case "RESET": sim.Reset();message="";break;
@@ -270,7 +270,19 @@ namespace ZhiZai.Robotics
             if (sim.phase==Phase.Replay || c.settling>0) {sim.Advance("hold",p);grasp=false;return;}
             if (grasp)
             {
-                grasp=false;sim.Advance(c.holding?"open":"close",p);return;
+                var dock=c.Dock;
+                float d=Vector3.Distance(p.position,dock.position);
+                float a=Quaternion.Angle(p.rotation,dock.rotation);
+                if (d<=.025f && a<=12 && (d>.0001f || a>.1f))
+                {
+                    // Low speed alignment is itself recorded and collision checked.
+                    if (a<=.1f) p.position=Vector3.MoveTowards(p.position,dock.position,.002f);
+                    p.rotation=Quaternion.RotateTowards(p.rotation,dock.rotation,1.25f);
+                    sim.Advance("move",p);
+                    if (sim.clip.frames[sim.ticks-1].fault!="") Clear();
+                    return;
+                }
+                sim.Advance(c.holding?"open":"close",p);Clear();return;
             }
             if (xr)
             {
@@ -301,7 +313,7 @@ namespace ZhiZai.Robotics
             }
             var c=sim.cell;
             string target=c.done ? "COMPLETE" : (c.holding?"PLACE  ":"PICK  ")+c.current.code;
-            var delta=c.done ? Vector3.zero : c.current.Contact(c.holding)-c.tool.position;
+            var delta=c.done ? Vector3.zero : c.Dock.position-c.tool.position;
             view.Draw(!valid ? "INPUT BLOCKED   /   "+message : 
                 $"ZHIZAI    /    {layout.ToUpper()}     {sim.phase}   {c.index}/{c.items.Length}    {target}\n"+
                 $"XYZ mm   {delta.x*1000:F0}   {delta.y*1000:F0}   {delta.z*1000:F0}      {sim.status}\n"+

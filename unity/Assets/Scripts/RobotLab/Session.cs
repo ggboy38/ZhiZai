@@ -8,7 +8,7 @@ namespace ZhiZai.Robotics
     [Serializable] public sealed class Frame
     {
         public int tick;
-        public string op, fault, held;
+        public string op, fault, held, owner;
         public float[] q, tcp, command, cargo;
         public static float[] Pack(Pose p) => new[]{p.position.x,p.position.y,p.position.z,
             p.rotation.x,p.rotation.y,p.rotation.z,p.rotation.w};
@@ -99,7 +99,8 @@ namespace ZhiZai.Robotics
 
         public void Stop()
         {
-            if (running || phase==Phase.Assist || phase==Phase.Paused) End("STOPPED");
+            if (running || phase==Phase.Assist || phase==Phase.Paused)
+                End(phase==Phase.Assist ? status : "STOPPED");
         }
 
         void End(string error)
@@ -156,7 +157,7 @@ namespace ZhiZai.Robotics
                 Frame.Pack(cell.items[i].pose).CopyTo(cargo,i*7);
             var f=new Frame {tick=r.ticks++,command=Frame.Pack(target),q=cell.joints,
                 tcp=Frame.Pack(cell.tool),held=cell.holding?cell.current.code:"",
-                op=op,fault=err??"",cargo=cargo};
+                op=op,fault=err??"",cargo=cargo,owner=phase==Phase.Auto?"auto":r.mode};
             clip.frames.Add(f);
             r.placed=cell.index; r.path_m=cell.distance;
             if (err!=null) {r.blocks++; status=err; clutch.Release();}

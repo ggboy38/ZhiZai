@@ -100,6 +100,7 @@ def pose(p):
 
 
 class Frame(StrictModel):
+    owner: Literal["auto", "vr", "desktop", "test", "policy", "replay"]
     tick: int = Field(ge=0, lt=MAX_TICKS)
     q: list[Number] = Field(min_length=6, max_length=6)
     tcp: Pose

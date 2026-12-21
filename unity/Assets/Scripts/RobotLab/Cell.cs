@@ -75,8 +75,8 @@ namespace ZhiZai.Robotics
                     start=CellConfig.V(config.feed)+new Vector3(config.pitch*i,size.y*.5f,lateral)};
                 if (b.kg>config.maxKg || b.width<10 || b.width>18 || b.length<10 ||
                     b.length>20 || b.height<8 || b.height>14 ||
-                    box.goal.x<.18f || box.goal.x>.50f ||
-                    box.goal.z<.34f || box.goal.z>.41f || (i>0 && box.goal.x-items[0].goal.x<.21f))
+                    box.goal.x<.179999f || box.goal.x>.500001f ||
+                    box.goal.z<.339999f || box.goal.z>.410001f || (i>0 && box.goal.x-items[0].goal.x<.209999f))
                     throw new ArgumentException("UNREACHABLE_TARGET: "+b.code);
                 foreach(var target in new[]{false,true})
                     if (Arm.Solve(new Pose(box.Contact(target),Quaternion.identity),out _)!=null)
@@ -118,11 +118,12 @@ namespace ZhiZai.Robotics
                     if (other!=current && load.Intersects(other.Envelope(other.pose)))
                         return "PAYLOAD_"+other.code;
             }
-            var stemEnd=p.position+p.rotation*Vector3.up*.024f;
+            var stemEnd=p.position+p.rotation*Vector3.up*.021f;
             var pad= new Parcel { size=new Vector3(.056f,.012f,.056f) };
             var foot=pad.Envelope(new Pose(p.position+p.rotation*Vector3.up*.006f,p.rotation));
             if (foot.min.y<-.0001f || foot.Intersects(Pedestal)) return "TOOL_BASE";
             if (guarded && foot.Intersects(fence)) return "TOOL_BARRIER";
+            if (Hits(chain[1],chain[2],.038f,foot)) return "FOREARM_CUP";
             foreach(var b in items)
                 if (!(holding && b==current) && foot.min.y < b.pose.position.y+b.size.y*.5f-.0001f &&
                     foot.Intersects(b.Envelope(b.pose))) return "TOOL_"+b.code;
@@ -172,6 +173,17 @@ namespace ZhiZai.Robotics
             joints=q;
             if (holding) current.pose=load;
             return null;
+        }
+
+        // Invert the grasp transform instead of assuming a centred pick.
+        public Pose Dock
+        {
+            get
+            {
+                if(!holding) return new Pose(current.Contact(false),Quaternion.identity);
+                var r=Quaternion.Inverse(relative.rotation);
+                return new Pose(current.goal-r*relative.position,r);
+            }
         }
 
         public string Toggle()

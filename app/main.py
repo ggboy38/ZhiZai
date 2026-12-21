@@ -18,7 +18,7 @@ from pydantic import Field
 from app.planning import Order, StrictModel, analyze
 from app.robotics.api import router
 
-app = FastAPI(title="智载空间", version="0.3.0")
+app = FastAPI(title="智载空间", version="0.4.0")
 PLAN_VERSION = "0.2.0"  # Stable content identifiers across client releases
 ROOT = Path(__file__).resolve().parents[1]
 

@@ -7,20 +7,34 @@ namespace ZhiZai.Robotics
 {
     public sealed partial class RobotLab
     {
-        void StartAuto() {message="SELECT TEACH";}
-        void AutoStep() {sim.Pause();}
-
         IEnumerator Smoke()
         {
             RobotTest.Basics();
             RobotTest.Teach(sim);
-            var clip=Archive.Read(File.ReadAllText(last));
+            var clip=Archive.Read(Path.Combine(Archive.Root,sim.clip.result.id+".json"));
             yield return Sync(true);
             if(!uploaded) {Application.Quit(3);yield break;}
             RobotTest.VerifyClip(sim,clip);
             yield return Sync(true);
             if(!uploaded) {Application.Quit(4);yield break;}
-            sim.Reset();message="DESKTOP CHECK";Draw();
+            Switch("guard");
+            RobotTest.Obstacle(sim);
+            yield return Sync(true);
+            if(!uploaded) {Application.Quit(5);yield break;}
+            var assisted=Archive.Read(Path.Combine(Archive.Root,sim.clip.result.id+".json"));
+            RobotTest.VerifyClip(sim,assisted);
+            yield return Sync(true);
+            if(!uploaded) {Application.Quit(6);yield break;}
+            Switch("plain");
+            StartAuto();
+            while(sim.running) AutoStep();
+            RobotTest.Expect(sim.phase==Phase.Success,"auto");
+            yield return Sync(true);
+            if(!uploaded) {Application.Quit(7);yield break;}
+            Switch("guard");
+            StartAuto();
+            while(sim.running) AutoStep();
+            Draw();
             if(!string.IsNullOrEmpty(shot))
             {
                 yield return new WaitForEndOfFrame();

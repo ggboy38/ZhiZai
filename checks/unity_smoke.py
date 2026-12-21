@@ -82,14 +82,21 @@ def main():
                     raise RuntimeError("Robot test failed. Check the player log.")
                 base = url + "/api/robotics/tasks"
                 with urlopen(base + "?plan_id=" + key) as answer:
-                    task = json.load(answer)[0]
-                with urlopen(base + "/" + task["task_id"] + "/runs") as answer:
-                    runs = json.load(answer)
-                assert {r["mode"] for r in runs if r["success"] and r["placed"] == 2} >= {
-                    "test",
-                    "replay",
-                }
-                print("ROBOT_HTTP_OK", runs)
+                    tasks = {t["layout"]: t["task_id"] for t in json.load(answer)}
+                for layout, modes in (
+                    ("plain", {"test", "auto", "replay"}),
+                    ("guard", {"test", "replay"}),
+                ):
+                    with urlopen(base + "/" + tasks[layout] + "/runs") as answer:
+                        runs = json.load(answer)
+                    assert {r["mode"] for r in runs if r["success"] and r["placed"] == 2} >= modes
+                    if layout == "guard":
+                        assert any(r["takeovers"] == 1 and r["blocks"] == 1 for r in runs)
+                    print(
+                        "ROBOT_HTTP_OK",
+                        layout,
+                        [(r["mode"], r["ticks"], r["blocks"]) for r in runs],
+                    )
                 return
             if "ZHIZAI_HTTP_OK" not in output:
                 raise RuntimeError("The player did not confirm the live replay.")
