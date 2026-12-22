@@ -22,8 +22,16 @@ function showStack(task){
     el("summary").textContent="宽 10–16 cm，长 10–18 cm，高 8–11 cm，单箱 ≤ 3 kg，每列 ≤ 6 kg。";
     return;
   }
+  if(task.bulk_id){
+    notify("这是一托批量作业。请在批量启动器中输入整单计划编号。");
+    const link=document.createElement("a");
+    link.href="bulk.html?plan="+task.bulk_id;
+    link.textContent="查看整单进度";
+    el("summary").replaceChildren(task.pallet+"　"+task.targets.length+" 箱　/　最高 "+task.peak_mm+" mm　",link);
+  }else{
   notify("已生成码垛计划。复制上方编号到 Unity，进入 ROBOT LAB 后按 AUTO。执行时逐步检查碰撞，结束后按 SYNC 回传轨迹。");
   el("summary").textContent=`${task.targets.length} 箱　/　最高 ${task.peak_mm} mm　/　两列质量差 ${task.imbalance_kg} kg　/　预计路径 ${(task.estimated_mm/1000).toFixed(2)} m　/　搜索 ${task.states} 个状态\n这是工位码垛顺序，车辆装车清单保持原样。轨迹执行后查看下方记录。`;
+  }
   pallet.hidden=false;
   for(const col of [0,1]){
     const tower=document.createElement("div");
@@ -96,7 +104,7 @@ async function refresh(active,blank=false){
   tasks=await api("tasks?limit=100");
   if(active&&!tasks.some(t=>t.task_id===active))tasks.unshift(await api("tasks/"+active));
   el("history").replaceChildren(new Option("选择任务",""),...tasks.map(t=>
-    new Option(t.plan_id.slice(0,12)+" · "+t.layout+" · "+t.status,t.task_id)));
+    new Option((t.pallet?t.pallet+' · ':'')+t.plan_id.slice(0,12)+" · "+t.layout+" · "+t.status,t.task_id)));
   if(!blank)await select(active||tasks[0]?.task_id);
 }
 async function create(){

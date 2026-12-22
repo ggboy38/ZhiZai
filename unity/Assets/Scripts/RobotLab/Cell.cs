@@ -198,6 +198,29 @@ namespace ZhiZai.Robotics
             return null;
         }
 
+        internal bool Probe(Vector3[] path,Vector3 landing)
+        {
+            if(!holding || current==null)return false;
+            var saved=current.pose;
+            var q=joints;
+            float length=distance;
+            try
+            {
+                for(int i=0;i<=path.Length;i++)
+                {
+                    var point=i==path.Length ? landing : path[i];
+                    int budget=350;
+                    while(Vector3.Distance(tool.position,point)>=.0001f)
+                    {
+                        var next=Vector3.MoveTowards(tool.position,point,.006f);
+                        if(--budget<0 || Move(new Pose(next,Quaternion.identity))!=null)return false;
+                    }
+                }
+                return Placed();
+            }
+            finally{joints=q;distance=length;current.pose=saved;}
+        }
+
         public string Move(Pose goal)
         {
             if (done || settling>0) return "BUSY";

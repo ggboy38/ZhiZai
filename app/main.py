@@ -15,10 +15,11 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 
+from app.packing.api import router as packing_router
 from app.planning import Order, StrictModel, analyze
 from app.robotics.api import router
 
-app = FastAPI(title="智载空间", version="0.6.0")
+app = FastAPI(title="智载空间", version="0.7.0")
 PLAN_VERSION = "0.2.0"  # Stable content identifiers across client releases
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -112,4 +113,5 @@ def manifest(plan_id: str):
 
 
 app.include_router(router(database, read_plan, lambda data: confirm(Selection(**data))))
+app.include_router(packing_router(database))
 app.mount("/", StaticFiles(directory=ROOT / "web", html=True))
