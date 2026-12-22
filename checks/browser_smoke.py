@@ -12,22 +12,26 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 
+with socket.socket() as probe:
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+
 with TemporaryDirectory() as tmp:
     server = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "app.main:app", "--port", "8873"],
+        [sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port)],
         env={**os.environ, "ZHIZAI_DB": str(Path(tmp) / "db.sqlite")},
     )
     try:
         for attempt in range(50):
             try:
-                with socket.create_connection(("127.0.0.1", 8873), timeout=0.3):
+                with socket.create_connection(("127.0.0.1", port), timeout=0.3):
                     break
             except OSError:
                 time.sleep(0.2)
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_EXE"))
             page = browser.new_page()
-            page.goto("http://127.0.0.1:8873/")
+            page.goto(f"http://127.0.0.1:{port}/")
             expect(page.locator(".choice")).to_have_count(2)
             page.click("#open")
             file = page.locator("#file")
@@ -97,6 +101,42 @@ with TemporaryDirectory() as tmp:
             page.click("#sample")
             expect(page.locator("#pallet")).to_be_hidden()
             expect(page.locator("#layout")).to_have_value("plain")
+            page.set_viewport_size({"width": 1440, "height": 975})
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(f"http://127.0.0.1:{port}/bulk.html")
+            expect(page.locator("#sub")).to_contain_text("12 种尺寸")
+            expect(page.locator("#metrics")).to_contain_text("100 / 20")
+            if os.getenv("BULK_PREVIEW"):
+                page.screenshot(path="local-data/first070.png", full_page=True)
+            page.click("#focus")
+            expect(page.locator("#focus")).to_have_text("整车查看")
+            page.select_option("#preset", "a100")
+            expect(page.locator("#sub")).to_contain_text("3 种尺寸")
+            page.locator("#timeline button").nth(1).click()
+            expect(page.locator("#metrics")).to_contain_text("1187.5 mm")
+            page.locator("#timeline button").last.click()
+            expect(page.locator("#meta")).to_contain_text("卸空")
+            page.click("#commit")
+            expect(page.locator("#runs")).to_contain_text("0 / 100")
+            page.reload()
+            expect(page.locator("#manifest")).to_be_visible()
+            page.select_option("#preset", "fleet")
+            expect(page.locator("#truck option")).to_have_count(5)
+            page.select_option("#truck", "4")
+            page.select_option("#preset", "general")
+            expect(page.locator("#dispatch")).to_contain_text("人工")
+            expect(page.locator("#sub")).to_contain_text("32 种尺寸")
+            expect(page.locator("#sub")).to_contain_text("55 托")
+            expect(page.locator("#sub")).to_contain_text("4 车")
+            if os.getenv("BULK_PREVIEW"):
+                page.screenshot(path="local-data/distribution070.png", full_page=True)
+            page.click("#edit")
+            page.fill("#vehicle-capacity", "10")
+            page.locator("#form button.primary").click()
+            expect(page.locator("#why")).to_contain_text("500 箱未装入")
+            expect(page.locator("#commit")).to_be_disabled()
+            assert not errors, errors
             browser.close()
     finally:
         server.terminate()

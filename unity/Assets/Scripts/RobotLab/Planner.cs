@@ -4,7 +4,7 @@ namespace ZhiZai.Robotics
 {
     // Online Cartesian waypoints derived from the current parcel. Advance
     // only on measured arrival, never on an elapsed animation time.
-    public sealed class Planner
+    public sealed partial class Planner
     {
         public enum Stage { Approach, Descend, Seal, Lift, Transfer, Lower, Vent, Verify, Retreat }
         public Stage stage {get; private set;}
@@ -16,6 +16,10 @@ namespace ZhiZai.Robotics
             var b=c.current;
             Vector3 high(Vector3 p) => new Vector3(p.x,c.stacked ? b.travel : c.config.travel,p.z);
             Vector3 source=b.Contact(false),target=b.Contact(true);
+            if(adaptive && c.guarded && stage==Stage.Transfer)
+            {
+                Transfer(s,high(target),target);return;
+            }
             switch(stage)
             {
                 case Stage.Seal:
@@ -41,15 +45,17 @@ namespace ZhiZai.Robotics
     public sealed partial class RobotLab
     {
         Planner planner;
-        void StartAuto()
+        void StartAuto(bool smart=false)
         {
             if (sim.phase!=Phase.Ready) return;
-            planner=new Planner();
+            planner=new Planner(smart,smart?learned:null);
             sim.Begin("auto");
         }
         void AutoStep()
         {
             planner.Step(sim);
+            if(sim.phase==Phase.Auto && planner.avoided>0)
+                message=planner.route+"  /  "+planner.avoided+" DETOURS";
             if (sim.phase==Phase.Assist) message=planner.stage+" / TAKE";
         }
     }

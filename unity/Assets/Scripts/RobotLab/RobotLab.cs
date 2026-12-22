@@ -15,6 +15,7 @@ namespace ZhiZai.Robotics
     {
         [Serializable] sealed class Key { public string id; }
         Workbench bench;
+        CrossingSkill learned;
         Session sim;
         StationView view;
         string url,plan,layout="plain",message="",shot;
@@ -50,6 +51,14 @@ namespace ZhiZai.Robotics
                 url=server.GetLeftPart(UriPartial.Authority);
             builtin=id.Length==0;
             Sample(builtin && Array.IndexOf(args,"-stack")>=0);
+            int bulk=Array.IndexOf(args,"-bulk");
+            if(bulk>=0 && bulk+1<args.Length)
+            {
+                builtin=false;valid=false;fleet=true;
+                fast=Array.IndexOf(args,"-bulk-check")>=0;
+                smoke=fast;
+                StartCoroutine(Fleet(args[bulk+1]));return;
+            }
             if (id.Length>0)
             {
                 valid=false;
@@ -208,6 +217,7 @@ namespace ZhiZai.Robotics
         void Button(string key)
         {
             if (busy || smoke) return;
+            if(fleet && key!="PAUSE" && key!="STOP" && key!="TAKE") return;
             if (key=="BACK")
             {
                 sim.Stop();Time.fixedDeltaTime=oldDt;
@@ -222,6 +232,10 @@ namespace ZhiZai.Robotics
             {
                 switch(key)
                 {
+                    case "LEARN":
+                        learned=CrossingSkill.Extract(sim);
+                        message=learned==null ? "NO VALID DEMO" : $"SAVED GAP {learned.margin*1000:F0} mm";break;
+                    case "SMART": StartAuto(true);break;
                     case "AUTO": StartAuto();break;
                     case "TAKE": sim.Take(Mode);message="";break;
                     case "TEACH": sim.Begin(Mode);break;
@@ -258,6 +272,7 @@ namespace ZhiZai.Robotics
 
         void Update()
         {
+            if(fleet && !valid)return;
             if (smoke) return;
             if (xr) ReadXR();
             else
@@ -322,7 +337,13 @@ namespace ZhiZai.Robotics
             if (smoke || !valid || !sim.running) return;
             var c=sim.cell;
             Pose p=c.tool;
-            if (sim.phase==Phase.Auto) {AutoStep();return;}
+            if (sim.phase==Phase.Auto)
+            {
+                // Advance whole simulation steps, preserving the original IK and contact checks.
+                int n=fleet ? stepsPerTick : 1;
+                for(int i=0;i<n && sim.phase==Phase.Auto;i++)AutoStep();
+                return;
+            }
             if (sim.phase==Phase.Replay || c.settling>0) {sim.Advance("hold",p);grasp=false;return;}
             if(c.clearing)
             {
@@ -390,10 +411,14 @@ namespace ZhiZai.Robotics
         void OnGUI()
         {
             if (xr || smoke) return;
+            if(fleet)
+            {
+                FleetPanel();return;
+            }
             GUILayout.BeginArea(new Rect(0,Screen.height-76,Screen.width,76),GUI.skin.box);
             GUILayout.BeginHorizontal();
             if(builtin && GUILayout.Button(layout=="stack"?"TWO BOX":"BATCH",GUILayout.Height(29))) Button("BATCH");
-            foreach (string k in new[]{"AUTO","TAKE","TEACH","STOP","PLAY","RESET","PAUSE","SCENE","SYNC","BACK"})
+            foreach (string k in new[]{"SMART","LEARN","AUTO","TAKE","TEACH","STOP","PLAY","RESET","PAUSE","SCENE","SYNC","BACK"})
                 if (GUILayout.Button(k,GUILayout.Height(29))) Button(k);
             GUILayout.EndHorizontal();
             GUILayout.Label("  A/D X    Q/E Y    S/W Z     IK JL UO rotate    H level    Shift fine    Space vacuum    P pause    RMB orbit    Scroll zoom    F tool view");

@@ -12,9 +12,10 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install uv==0.11.8
       - run: uv sync --locked
-      - run: uv run --locked ruff check app tests learning checks tools/blender_cell.py start.py
+      - run: uv run --locked ruff check app tests learning checks tools/blender_cell.py start.py bulk_start.py
       - run: uv run --locked pytest -q
-      - run: node --check web/desk.js && node --check web/scene.js && node --check web/robot.js
+      - run: uv run --locked python -m checks.bulk_benchmark
+      - run: node --check web/desk.js && node --check web/scene.js && node --check web/robot.js && node --check web/bulk.js && node --check web/bulk-scene.js
       - run: uv pip install playwright==1.56.0
       - run: .venv/bin/playwright install --with-deps chromium
       - run: .venv/bin/python checks/browser_smoke.py

@@ -187,6 +187,26 @@ namespace ZhiZai.Robotics
                 while(auto.running) planner.Step(auto);
                 Expect(auto.phase==Phase.Success && auto.clip.result.blocks==0,layout+auto.status);
             }
+            var learned=CrossingSkill.Extract(guard);
+            // VerifyClip changed the session to replay; replay must never create skills.
+            Expect(learned==null,"replay was treated as teaching");
+            var demoSource=new Session(Sample("guard"),"source");
+            Obstacle(demoSource);
+            learned=CrossingSkill.Extract(demoSource);
+            Expect(learned!=null && Mathf.Abs(learned.margin-.05f)<.0002f,"relative clearance");
+            foreach(bool useSkill in new[]{false,true})
+            {
+                var other=PlanSnapshot.Parse(Resources.Load<TextAsset>("CellPlan").text);
+                other.plan.boxes[0].height=13;
+                var actual=new Session(new Cell(other,"guard"),"changed");
+                var smart=new Planner(true,useSkill?learned:null);
+                actual.Begin("auto");
+                while(actual.running) smart.Step(actual);
+                Expect(actual.phase==Phase.Success && smart.avoided==2 && actual.clip.result.blocks==0 &&
+                    smart.reused==(useSkill?2:0),"adapt "+actual.status);
+                VerifyClip(actual,actual.clip);
+                Debug.Log($"ADAPTIVE_OK reused={smart.reused} avoided={smart.avoided}");
+            }
             CheckBatch();
             Debug.Log("ROBOT_BASIC_OK GUARD_REPLAY_OK AUTO_OK");
         }

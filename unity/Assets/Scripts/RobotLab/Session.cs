@@ -88,6 +88,12 @@ namespace ZhiZai.Robotics
             else if (running) {previous=phase;phase=Phase.Paused;status="PAUSED";}
         }
 
+        internal void NeedHelp()
+        {
+            if(phase!=Phase.Auto)return;
+            status="NO_VALID_ROUTE";phase=Phase.Assist;clutch.Release();
+        }
+
         public void Take(string mode)
         {
             if (phase!=Phase.Auto && phase!=Phase.Assist &&
