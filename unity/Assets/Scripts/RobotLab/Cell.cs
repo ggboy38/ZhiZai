@@ -91,9 +91,9 @@ namespace ZhiZai.Robotics
             {
                 var b=boxes[i];
                 var size=.01f*new Vector3(b.width,b.height,b.length);
-                var box=new Parcel {code=b.code,size=size,goal=CellConfig.V(config.origin)+Parcel.Local(plan.order,b),
+                var box=new Parcel {code=b.code,kg=b.kg,stop=b.stop,size=size,goal=CellConfig.V(config.origin)+Parcel.Local(plan.order,b),
                     start=CellConfig.V(config.feed)+new Vector3(config.pitch*i,size.y*.5f,lateral)};
-                if (b.kg>config.maxKg || b.width<10 || b.width>18 || b.length<10 ||
+                if (b.kg<1 || b.kg>config.maxKg || b.width<10 || b.width>18 || b.length<10 ||
                     b.length>20 || b.height<8 || b.height>14 ||
                     box.goal.x<.179999f || box.goal.x>.500001f ||
                     box.goal.z<.339999f || box.goal.z>.410001f || (i>0 && box.goal.x-items[0].goal.x<.209999f))

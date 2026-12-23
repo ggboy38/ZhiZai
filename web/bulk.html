@@ -5,7 +5,7 @@
 <header><div class="brand"><span class="cube">◈</span> 智载空间</div><span class="section">批量三维配载</span><a href="/" class="version">单层复核</a><a href="/robot.html">机器人作业</a></header>
 <main>
 <div class="top"><div><h1 id="title">批量配载</h1><small id="sub"></small></div>
-<div class="tools"><select id="preset" aria-label="模拟订单"><option value="" disabled>自定义订单</option><option value="mixed" selected>百箱混装</option><option value="a100">A100 手算基准</option><option value="fleet">500 箱分车</option><option value="general">500 箱异规混装 · 通用托盘</option></select>
+<div class="tools"><select id="preset" aria-label="模拟订单"><option value="" disabled>自定义订单</option><option value="mixed" selected>百箱混装</option><option value="a100">A100 手算基准</option><option value="fleet">500 箱分车</option><option value="portal">500 箱龙门入车</option><option value="general">500 箱异规混装 · 通用托盘</option></select>
 <button id="edit">导入与配置</button><button class="primary" id="commit" disabled>确认并生成任务</button></div></div>
 <div id="status" role="status"></div>
 <div id="receipt" hidden><b id="runs"></b> <button id="refresh">刷新进度</button> <a id="manifest">下载装车单</a> <button id="copy">复制计划编号</button><small id="key"></small></div>
@@ -20,14 +20,19 @@
 <aside><div class="top"><h2>托盘明细</h2><select id="tray" aria-label="托盘选择"></select></div>
 <p id="meta"></p><div id="items"></div><div id="dispatch"></div></aside>
 </div>
+<section class="viewer" id="routePanel" hidden>
+<div class="bar"><strong>龙门工位 · 载货避障路径</strong><select id="piece" aria-label="选择路径货箱"></select></div>
+<div class="routeFigure"><svg id="pathMap" viewBox="-40 -500 3000 2000" role="img" aria-label="载货中心绕行路径"></svg>
+<div><h2 id="routeTitle"></h2><p id="routeData"></p><p>绿色线为箱体中心路径。橙色虚线按箱体尺寸和 30 mm 间隙扩展障碍边界。</p><p id="dockInfo"></p></div></div>
+</section>
 <section class="viewer"><div class="bar"><strong>整单方案对比</strong><small>优先减少未装箱，其次比较车次和托数</small></div><div class="scroll"><table><thead><tr><th>排序方法</th><th>未装箱</th><th>车次</th><th>托数</th><th>人工处理箱</th><th>最大横向偏移</th></tr></thead><tbody id="scores"></tbody></table></div></section>
 </div>
 <details hidden id="missing" open><summary id="why"></summary><div id="errors"></div></details>
-<footer>仿真预演　托内三维堆叠，车内整托单层。重心含托板，轴荷与货物固定待现场核验。完成码垛后另行交接入车。</footer>
+<footer>仿真预演　托内三维堆叠，车内整托单层。重心含托板，轴荷与货物固定待现场核验。龙门模式模拟整托沿轨道入车，其余工位另行交接。</footer>
 </main>
 <dialog id="config"><form id="form"><div class="bar"><h2>批量订单与设备</h2><button type="button" id="close">关闭</button></div>
 <div class="tools"><label>订单版本 <input id="ref" required maxlength="42" pattern="[A-Za-z0-9_\-]+"></label>
-<select id="fixture" aria-label="作业模式"><option value="1">双列机器人托盘</option><option value="0">通用托盘 / 人工交接</option></select></div>
+<select id="fixture" aria-label="作业模式"><option value="1">双列机器人托盘</option><option value="2">龙门码垛及移载</option><option value="0">通用托盘 / 人工交接</option></select><select id="gate" aria-label="龙门障碍布局"><option value="normal">中央立柱</option><option value="upper">单侧封闭</option><option value="closed">全封闭测试</option><option value="keep">保留订单障碍</option></select></div>
 <h3>车辆参数</h3><div class="fields" id="vehicle"></div>
 <h3>托盘参数</h3><div class="fields" id="pallet"></div>
 <div class="bar"><label for="csv">货箱明细　最多 500 箱</label><a id="template" download="order.csv">下载当前 CSV</a></div>

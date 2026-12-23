@@ -136,6 +136,19 @@ with TemporaryDirectory() as tmp:
             page.locator("#form button.primary").click()
             expect(page.locator("#why")).to_contain_text("500 箱未装入")
             expect(page.locator("#commit")).to_be_disabled()
+            page.select_option("#preset", "portal")
+            expect(page.locator("#routePanel")).to_be_visible()
+            page.select_option("#piece", "1")
+            expect(page.locator("#pathMap polyline")).to_have_count(1)
+            page.click("#edit")
+            page.select_option("#gate", "closed")
+            page.locator("#form button.primary").click()
+            expect(page.locator("#error")).to_contain_text("载货路径封闭")
+            page.click("#close")
+            page.click("#commit")
+            expect(page.locator("#runs")).to_contain_text("0 / 500")
+            if os.getenv("BULK_PREVIEW"):
+                page.screenshot(path="local-data/gantry080.png", full_page=True)
             assert not errors, errors
             browser.close()
     finally:

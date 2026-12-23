@@ -46,7 +46,24 @@ class Vehicle(StrictModel):
     gap_y: int = Field(default=40, ge=0, le=1000)
 
 
+class Barrier(StrictModel):
+    left: int = Field(ge=1300, le=1900)
+    right: int = Field(ge=1300, le=1900)
+    low: int = Field(ge=-900, le=1900)
+    high: int = Field(ge=-900, le=1900)
+
+    @model_validator(mode="after")
+    def valid(self):
+        if self.left >= self.right or self.low >= self.high:
+            raise ValueError("障碍物边界无效")
+        return self
+
+
 class Order(StrictModel):
+    gantry: bool = False
+    barriers: list[Barrier] = Field(
+        default_factory=lambda: [Barrier(left=1480, right=1660, low=220, high=780)], max_length=6
+    )
     reference: str = Field(default="trial-1", pattern=r"^[A-Za-z0-9_-]{1,42}$")
     vehicle: Vehicle = Field(default_factory=Vehicle)
     pallet: Pallet = Field(default_factory=Pallet)
@@ -59,6 +76,10 @@ class Order(StrictModel):
         p = self.pallet
         if p.fixture and (p.length, p.width, p.deck) != (240, 460, 20):
             raise ValueError("工位托盘固定为 240 × 460 × 20 mm，请切换通用模式")
+        if self.gantry:
+            from app.packing.gantry import qualify
+
+            qualify(self)
         return self
 
 
@@ -369,7 +390,7 @@ def solve(o):
             len(plan["missing"]),
             len(plan["routes"]),
             len(plan["pallets"]),
-            sum(len(t["items"]) for t in plan["pallets"] if not t["robot"]),
+            sum(len(t["items"]) for t in plan["pallets"] if not t["robot"] and not o.gantry),
             max(
                 (
                     abs(s["center"][1] - o.vehicle.width / 2)
