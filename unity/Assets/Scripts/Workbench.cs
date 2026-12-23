@@ -44,6 +44,14 @@ namespace ZhiZai
             var config = Resources.Load<TextAsset>("ServiceEndpoint");
             if (config && Array.IndexOf(args, "-zhizai-api") < 0) server = config.text.Trim();
             if (Application.platform == RuntimePlatform.Android) ReadHeadsetLink();
+            var gantry=Argument(args,"-gantry","");
+            if(gantry.Length>0 && Application.platform!=RuntimePlatform.Android)
+            {
+                gameObject.SetActive(false);
+                new GameObject("Loading Bay").AddComponent<Robotics.PortalRunner>().Bind(
+                    server.Trim(),gantry,Array.IndexOf(args,"-gantry-check")>=0);
+                return;
+            }
             font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             steel = Surface("344D64"); floor = Surface("233A4D"); accent = Surface("53D5BE");
             ink = Surface("D9E7F1"); amber = Surface("FFA945"); teal = Surface("124C58");

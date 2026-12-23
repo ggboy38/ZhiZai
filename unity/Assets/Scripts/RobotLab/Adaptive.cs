@@ -1,21 +1,72 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using UnityEngine;
 
 namespace ZhiZai.Robotics
 {
     // Learn just the excess height of a verified upright crossing, not absolute poses.
-    public sealed class CrossingSkill
+    [Serializable] public sealed class CrossingSkill
     {
-        public readonly float margin;
-        public readonly string source;
-        readonly string version;
-        CrossingSkill(Session s,float m)
-        { margin=m;source=s.clip.result.id;version=s.cell.config.version; }
+        public float margin;
+        public string source,version,mode;
+        public Vector3 size;
+        public int kg;
+        CrossingSkill(Session s,float m,Parcel parcel)
+        {
+            margin=m;source=s.clip.result.id;version=s.cell.config.version;
+            mode=s.clip.result.mode;size=parcel.size;kg=parcel.kg;
+        }
+
+        public void Save(string dir)
+        {
+            if(mode!="vr" && mode!="desktop")throw new InvalidOperationException("MANUAL ONLY");
+            Write(dir);
+        }
+        internal void Write(string dir)
+        {
+            Directory.CreateDirectory(dir);
+            var path=Path.Combine(dir,source+".gap");
+            if(File.Exists(path))return;
+            File.WriteAllText(path+".tmp",JsonUtility.ToJson(this));
+            File.Move(path+".tmp",path);
+        }
+
+        public static CrossingSkill Find(string dir,Cell cell,bool testing=false)
+        {
+            if(cell.layout!="guard" || !Directory.Exists(dir))return null;
+            try
+            {
+                CrossingSkill best=null;
+                float score=float.PositiveInfinity;
+                foreach(var path in new DirectoryInfo(dir).EnumerateFiles("*.gap")
+                    .OrderByDescending(f=>f.LastWriteTimeUtc).Take(128))
+                {
+                    try
+                    {
+                        if(path.Length>2048)continue;
+                        var item=JsonUtility.FromJson<CrossingSkill>(File.ReadAllText(path.FullName));
+                        if(item==null || item.source!=Path.GetFileNameWithoutExtension(path.Name) ||
+                            !Guid.TryParseExact(item.source,"N",out _) || item.version!=cell.config.version ||
+                            !(item.margin>=.03f && item.margin<=.12f) || item.kg<1 || item.kg>3 ||
+                            !(item.mode=="desktop" || item.mode=="vr" || (testing && item.mode=="test")))continue;
+                        var a=cell.items[0];
+                        float rank=Vector3.Distance(item.size,a.size)+.015f*Math.Abs(item.kg-a.kg);
+                        if(item.Compatible(a) && rank<score){score=rank;best=item;}
+                    }
+                    catch(Exception e) when(e is ArgumentException || e is IOException || e is UnauthorizedAccessException) {}
+                }
+                return best;
+            }
+            catch(Exception e) when(e is IOException || e is UnauthorizedAccessException){return null;}
+        }
+
+        bool Compatible(Parcel b) => Mathf.Abs(kg-b.kg)<=1 && Vector3.Distance(size,b.size)<=.045f;
 
         public static CrossingSkill Extract(Session s)
         {
-            if(s.phase!=Phase.Success || !s.cell.guarded || s.clip.result.mode=="replay") return null;
+            if(s.phase!=Phase.Success || s.cell.layout!="guard" || s.clip.result.mode=="replay") return null;
             var barrier=s.cell.fence;
             foreach(var f in s.clip.frames)
             {
@@ -25,12 +76,12 @@ namespace ZhiZai.Robotics
                    Mathf.Abs(f.tcp[2]-barrier.center.z)>barrier.extents.z ||
                    Mathf.Abs(f.tcp[6])<.99999f) continue;
                 float extra=f.tcp[1]-b.size.y-barrier.max.y;
-                if(extra>=.0299f && extra<=.12f) return new CrossingSkill(s,Mathf.Max(.03f,extra));
+                if(extra>=.0299f && extra<=.12f) return new CrossingSkill(s,Mathf.Max(.03f,extra),b);
             }
             return null;
         }
 
-        public bool Applies(Cell c) => c.config.version==version && c.guarded && c.holding &&
+        public bool Applies(Cell c) => c.config.version==version && c.layout=="guard" && c.holding && Compatible(c.current) &&
             c.current.kg<=3 && c.current.size.y>=.0799f && c.current.size.y<=.1401f;
     }
 

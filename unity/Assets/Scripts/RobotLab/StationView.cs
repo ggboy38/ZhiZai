@@ -115,10 +115,16 @@ namespace ZhiZai.Robotics
                 if(i==1 || i==2) board[i].color=new Color(.36f,1,.91f);
             }
             string[] keys={"AUTO","TAKE","TEACH","STOP","PLAY","RESET","PAUSE","SCENE","SYNC","BACK"};
+            if(c.layout=="guard")keys=new[]{"AUTO","TAKE","TEACH","STOP","PLAY","RESET","PAUSE","SCENE","SYNC","BACK","SMART","LEARN"};
             for(int i=0;i<keys.Length;i++)
             {
                 string key=keys[i];
                 var p=new Vector3((i%5-2)*.245f,-.061f-.086f*(i/5),-.236f);
+                if(i>=10)
+                {
+                    p=new Vector3((i==10?-.77f:.77f),-.055f,-.236f);
+                    Part(root,"Skill switch",p+Vector3.forward*.012f,new Vector3(.225f,.07f,.018f),"15556A");
+                }
                 var button=new GameObject(key,typeof(BoxCollider),typeof(WorldButton));
                 button.transform.SetParent(root,false);
                 button.transform.localPosition=p;

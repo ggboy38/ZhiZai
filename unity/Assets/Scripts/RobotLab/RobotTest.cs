@@ -191,9 +191,25 @@ namespace ZhiZai.Robotics
             // VerifyClip changed the session to replay; replay must never create skills.
             Expect(learned==null,"replay was treated as teaching");
             var demoSource=new Session(Sample("guard"),"source");
+            Expect(demoSource.cell.items[0].kg==2 && demoSource.cell.items[1].kg==1,"lost mass");
             Obstacle(demoSource);
             learned=CrossingSkill.Extract(demoSource);
             Expect(learned!=null && Mathf.Abs(learned.margin-.05f)<.0002f,"relative clearance");
+            string dir=System.IO.Path.Combine(Application.temporaryCachePath,"check-"+Guid.NewGuid().ToString("N"));
+            try
+            {
+                learned.Write(dir);
+                Expect(CrossingSkill.Find(dir,Sample("guard"))==null,"test data leaked into manual library");
+                learned=CrossingSkill.Find(dir,Sample("guard"),true);
+                Expect(learned!=null && learned.source==demoSource.clip.result.id,"skill reload");
+                Expect(CrossingSkill.Find(dir,Sample(),true)==null,"wrong fixture");
+                Debug.Log("SKILL_RELOAD_OK");
+            }
+            finally
+            {
+                System.IO.File.Delete(System.IO.Path.Combine(dir,demoSource.clip.result.id+".gap"));
+                System.IO.Directory.Delete(dir);
+            }
             foreach(bool useSkill in new[]{false,true})
             {
                 var other=PlanSnapshot.Parse(Resources.Load<TextAsset>("CellPlan").text);

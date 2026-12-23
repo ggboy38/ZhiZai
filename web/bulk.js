@@ -21,20 +21,51 @@ function guard(fn){return async()=>{
  try{await fn()}catch(e){$($("config").open?"error":"status").textContent=e.message}
  finally{busy=false;$("edit").disabled=$("preset").disabled=false;$("commit").disabled=!plan||!!plan.missing.length||!!key}
 }}
+function showRoute(t){
+ const panel=$("routePanel");
+ panel.hidden=!t?.paths?.length;
+ if(panel.hidden)return;
+ const choose=$("piece");
+ choose.replaceChildren(...t.paths.map((p,i)=>new Option("第 "+(i+1)+" 箱　"+p.code,i)));
+ choose.onchange=()=>{
+   const r=t.paths[+choose.value],a=t.items.find(b=>b.code===r.code),map=$("pathMap");
+   map.replaceChildren();
+   function mark(tag,attrs){
+     const node=document.createElementNS("http://www.w3.org/2000/svg",tag);
+     for(const [k,v] of Object.entries(attrs))node.setAttribute(k,v);
+     map.append(node);
+   }
+   const rect=(x,y,width,height,fill)=>mark("rect",{x,y,width,height,fill,rx:12});
+   rect(0,0,1200,1000,"#c7d5dd");rect(2000,50,900,900,"#b9ced3");
+   for(const b of order.barriers){
+     const w=b.right-b.left,h=b.high-b.low;
+     mark("rect",{x:b.left-a.length/2-30,y:b.low-a.width/2-30,width:w+a.length+60,height:h+a.width+60,fill:"#f6a75522",stroke:"#d38928","stroke-width":10,"stroke-dasharray":"32 20"});
+     rect(b.left,b.low,w,h,"#b75831");
+   }
+   rect(a.x,a.y,a.length,a.width,"#389987");
+   mark("polyline",{points:r.points.map(p=>p.join(",")).join(" "),stroke:"#086559","stroke-width":19,fill:"none"});
+   for(const [cx,cy] of r.points)mark("circle",{cx,cy,r:31,fill:"#fff",stroke:"#076458","stroke-width":13});
+   $("routeTitle").textContent=t.id+"　"+a.code+"　"+kg(a.grams);
+   $("routeData").textContent="吸盘移送高度 "+r.height+" mm　转向 "+(a.rotated?90:0)+"°　落位第 "+a.layer+" 层";
+   $("dockInfo").textContent="第 "+t.truck+" 车　托盘前缘距尾门 "+(order.vehicle.length-t.x)+" mm";
+ };
+ choose.onchange();
+}
 function draw(){
+ $("routePanel").hidden=true;
  const route=plan.routes[truck];
  if(!route){$("board").hidden=true;return}
  const info=route.steps[step], v=order.vehicle;
  const remaining=plan.pallets.filter(p=>p.truck===route.truck&&p.stop>info.stop);
  const t=remaining.find(a=>a.id===selected)||remaining[0];
- selected=t?.id||"";
+ selected=t?.id||"";showRoute(t);
  if(!t)focus=false;
  $("tray").replaceChildren(...remaining.map(x=>new Option(x.id,x.id)));
  $("tray").value=selected;$("tray").disabled=!t;
  $("focus").textContent=focus?"整车查看":"单托放大";$("focus").disabled=!t;
  $("items").replaceChildren();
  $("meta").textContent=t?"第 "+t.stop+" 站　/　含托 "+kg(t.grams)+"　/　高 "+t.height+" mm":"本车已卸空";
- $("dispatch").textContent=!t?"可返回发车状态查看装车顺序。":t.robot?"机器人候选　进入 Unity 后校验可达性与路径":"转人工　托型、吸附许可、箱数或规格超出工位范围";
+ $("dispatch").textContent=!t?"可返回发车状态查看装车顺序。":order.gantry?(t.paths?"龙门预检通过　可查看下方绕行路径":"整单未装完，等待龙门预检"):t.robot?"机器人候选　进入 Unity 后校验可达性与路径":"转人工　托型、吸附许可、箱数或规格超出工位范围";
  for(const a of (t?.items||[])){
    const row=make("div","");row.style.setProperty("--c",color(t.stop));
    row.append(make("b",a.code+"　"+kg(a.grams)),make("small",[a.length,a.width,a.height].join(" × ")+" mm　"+a.layer+" 层"+(a.rotated?"　旋转 90°":"")),make("small","支撑　"+(a.support||"托板")+"　上载 "+kg(t.items.filter(z=>z.column===a.column&&z.z>a.z).reduce((n,z)=>n+z.grams,0))));
@@ -59,7 +90,7 @@ function draw(){
 function show(o,p,id=""){
  clearTimeout(poll);$("runs").textContent="";
  order=o;plan=p;truck=step=0;selected="";focus=false;key=id;
- $("title").textContent=o.boxes.length+" 箱批量配载";
+ $("title").textContent=(o.gantry?"龙门入车 · ":"")+o.boxes.length+" 箱批量配载";
  const sizes=new Set(o.boxes.map(b=>[b.length,b.width,b.height].join(","))).size;
  $("sub").textContent=sizes+" 种尺寸　/　"+new Set(o.boxes.map(b=>b.stop)).size+" 站　/　"+p.pallets.length+" 托　/　"+p.routes.length+" 车　　"+o.reference;
  $("truck").replaceChildren(...p.routes.map(r=>new Option("第 "+r.truck+" 车",r.truck-1)));
@@ -80,7 +111,7 @@ function show(o,p,id=""){
 }
 async function sample(){
  const id=$("preset").value||"mixed";
- const o=await api(id==="general"?"distribution":"sample?count="+(id==="fleet"?500:100)+"&seed="+(id==="a100"?0:17));
+ const o=await api(id==="portal"?"gantry-sample":id==="general"?"distribution":"sample?count="+(id==="fleet"?500:100)+"&seed="+(id==="a100"?0:17));
  o.reference="demo-"+id;
  show(o,await api("preview",o));
 }
@@ -118,7 +149,9 @@ $("reset").onclick=()=>reset();$("view").onclick=()=>reset(true);
 $("preset").onchange=guard(sample);
 $("edit").onclick=()=>{
  if(!order)return;
- $("ref").value=order.reference;$("fixture").value=+order.pallet.fixture;
+ $("ref").value=order.reference;$("fixture").value=order.gantry?"2":+order.pallet.fixture;
+ $("fixture").onchange=()=>{$("gate").hidden=$("fixture").value!=="2"};
+ $("gate").value=order.gantry?"keep":"normal";$("fixture").onchange();
  for(const [group,schema] of Object.entries(fields)){
    $(group).replaceChildren();
    for(const [prop,name] of Object.entries(schema)){
@@ -141,7 +174,11 @@ $("file").onchange=guard(async()=>{
 $("close").onclick=()=>$("config").close();
 $("form").onsubmit=e=>{
  e.preventDefault();guard(async()=>{
-   const o={reference:$("ref").value,pallet:{fixture:!!+$("fixture").value},vehicle:{}};
+   const o={reference:$("ref").value,gantry:$("fixture").value==="2",pallet:{fixture:$("fixture").value==="1"},vehicle:{}};
+   if(o.gantry){
+     const mode=$("gate").value;
+     o.barriers=mode==="keep"?order.barriers:[{left:1480,right:1660,low:mode==="normal"?220:-900,high:mode==="closed"?1900:780}];
+   }
    for(const [group,schema] of Object.entries(fields))for(const k in schema){
      const input=$(group+"-"+k);o[group][k]=input.value===""?null:+input.value;
    }

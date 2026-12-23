@@ -9,6 +9,7 @@ from contextlib import closing
 from fastapi import APIRouter, HTTPException, Query, Response
 
 from app.packing import Order, distribution, sample, solve
+from app.packing.gantry import Receipt, make_job, trace
 from app.robotics.contract import Key
 from app.robotics.stack import BAYS, FEED, VERSION
 
@@ -97,6 +98,9 @@ def router(database):
             "CREATE TABLE IF NOT EXISTS robot_runs(id TEXT PRIMARY KEY, task TEXT, data TEXT, clip TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP)"
         )
         db.execute("CREATE INDEX IF NOT EXISTS runs_by_task ON robot_runs(task)")
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS portal_runs(plan TEXT, tray TEXT, data TEXT, PRIMARY KEY(plan,tray))"
+        )
         return db
 
     @api.get("/sample")
@@ -107,16 +111,43 @@ def router(database):
     def mixed(count: int = Query(500, ge=1, le=500), seed: int = Query(17, ge=0, le=1000000)):
         return distribution(count, seed)
 
+    @api.get("/gantry-sample")
+    def gantry_sample(
+        count: int = Query(500, ge=1, le=500), seed: int = Query(17, ge=0, le=1000000)
+    ):
+        order = distribution(count, seed)
+        order.gantry = True
+        for box in order.boxes:
+            box.vacuum = True
+        return order
+
+    def checked(order):
+        result = solve(order)
+        if order.gantry and not result["missing"]:
+            try:
+                for i in range(len(result["pallets"])):
+                    job = make_job(order, result, i)
+                    trace(job)
+                    result["pallets"][i]["paths"] = job["paths"]
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+        return result
+
     @api.post("/preview")
     def preview(order: Order):
-        return solve(order)
+        return checked(order)
 
     @api.post("/confirm")
     def confirm(order: Order):
-        result = solve(order)
+        result = checked(order)
         if result["missing"]:
             raise HTTPException(409, "仍有未装货箱，无法确认")
-        record = {"version": "bulk-1", "order": order.model_dump(), "result": result}
+        payload = order.model_dump(exclude=set() if order.gantry else {"gantry", "barriers"})
+        record = {
+            "version": "portal-1" if order.gantry else "bulk-1",
+            "order": payload,
+            "result": result,
+        }
         key = digest(record)
         with closing(connect()) as db, db:
             db.execute("INSERT OR IGNORE INTO bulk_plans VALUES(?,?)", (key, json.dumps(record)))
@@ -137,11 +168,59 @@ def router(database):
             raise HTTPException(404, "找不到批量订单")
         return json.loads(row[0])
 
+    def portal_plan(key):
+        plan = read(key)
+        if plan["version"] != "portal-1":
+            raise HTTPException(409, "此订单未选择龙门工位")
+        return Order(**plan["order"]), plan["result"]
+
+    def completed(db, key):
+        return {row[0] for row in db.execute("SELECT tray FROM portal_runs WHERE plan=?", (key,))}
+
+    @api.get("/plans/{key}/gantry")
+    def gantry(key: Key):
+        o, result = portal_plan(key)
+        with closing(connect()) as db:
+            done = completed(db, key)
+        jobs = [
+            dict(**make_job(o, result, i), done=t["id"] in done)
+            for i, t in enumerate(result["pallets"])
+        ]
+        return {
+            "id": key,
+            "jobs": jobs,
+            "vehicle": o.vehicle,
+            "walls": o.barriers,
+            "count": len(o.boxes),
+        }
+
+    @api.post("/plans/{key}/gantry/{tray}")
+    def submit(key: Key, tray: str, receipt: Receipt):
+        o, result = portal_plan(key)
+        trays = [p["id"] for p in result["pallets"]]
+        if tray not in trays:
+            raise HTTPException(404, "未知托号")
+        index = trays.index(tray)
+        job = make_job(o, result, index)
+        if trace(job) != receipt.values:
+            raise HTTPException(422, "关节编码、抓放停留或移载行程不符")
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if not set(trays[:index]).issubset(completed(db, key)):
+                raise HTTPException(409, "前序托盘尚未完成")
+            db.execute(
+                "INSERT OR IGNORE INTO portal_runs VALUES(?,?,?)",
+                (key, tray, receipt.model_dump_json()),
+            )
+        return {"pallet": tray, "placed": len(job["items"]), "ticks": len(receipt.values)}
+
     @api.get("/plans/{key}/queue")
     def queue(key: Key):
         batches = []
         manual = []
         plan = read(key)
+        if plan["version"] == "portal-1":
+            raise HTTPException(409, "请使用龙门工位队列")
         with closing(connect()) as db:
             for p in plan["result"]["pallets"]:
                 if not p["robot"]:
@@ -171,6 +250,19 @@ def router(database):
 
     @api.get("/plans/{key}/progress")
     def progress(key: Key):
+        plan = read(key)
+        if plan["version"] == "portal-1":
+            with closing(connect()) as db:
+                done = completed(db, key)
+            trays = plan["result"]["pallets"]
+            return {
+                "kind": "gantry",
+                "count": len(plan["order"]["boxes"]),
+                "manual": [],
+                "done": sorted(done),
+                "pending": [p["id"] for p in trays if p["id"] not in done],
+                "verified": sum(len(p["items"]) for p in trays if p["id"] in done),
+            }
         q = queue(key)
         return {
             "count": q["count"],
@@ -207,7 +299,8 @@ def router(database):
                 "工位",
             ]
         )
-        for i, p in enumerate(read(key)["result"]["pallets"], 1):
+        plan = read(key)
+        for i, p in enumerate(plan["result"]["pallets"], 1):
             for a in p["items"]:
                 writer.writerow(
                     [
@@ -229,7 +322,11 @@ def router(database):
                         a["layer"],
                         a["support"],
                         int(a["rotated"]),
-                        "待预检" if p["robot"] else "人工",
+                        "龙门移载"
+                        if plan["version"] == "portal-1"
+                        else "待预检"
+                        if p["robot"]
+                        else "人工",
                     ]
                 )
         return Response(

@@ -19,7 +19,9 @@ ROOT = Path(__file__).resolve().parent
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--demo", type=int, choices=[100, 500])
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--demo", type=int, choices=[100, 500])
+    group.add_argument("--gantry", type=int, choices=[100, 500])
     parser.add_argument("--web-only", action="store_true", help="Print URL and serve without GUI")
     args = parser.parse_args()
     player = ROOT / "Windows/ZhiZai.exe"
@@ -51,9 +53,10 @@ def main():
                 raise RuntimeError("本地服务启动超时")
             url = host + "/bulk.html"
             key = ""
-            if args.demo:
-                order = api(f"sample?count={args.demo}&seed=17")
-                order["reference"] = f"run-{args.demo}-{uuid.uuid4().hex[:12]}"
+            if args.demo or args.gantry:
+                sample = "gantry-sample" if args.gantry else "sample"
+                order = api(f"{sample}?count={args.demo or args.gantry}&seed=17")
+                order["reference"] = f"run-{args.demo or args.gantry}-{uuid.uuid4().hex[:12]}"
                 key = api("confirm", order)["id"]
                 url += "?plan=" + key
             print("批量工作台", url, flush=True)
@@ -79,11 +82,12 @@ def main():
                     print("已有 Unity 作业，请先退出客户端。")
                 else:
                     try:
-                        queue = api(f"plans/{key}/queue")
-                        if any(not b["done"] for b in queue["batches"]):
+                        queue = api(f"plans/{key}/progress")
+                        if queue["pending"]:
+                            flag = "-gantry" if queue.get("kind") == "gantry" else "-bulk"
                             print("续作编号", key, flush=True)
                             process = subprocess.Popen(
-                                [str(player), "-robot", "-bulk", key, "-zhizai-api", host]
+                                [str(player), "-robot", flag, key, "-zhizai-api", host]
                             )
                         else:
                             print("无待执行工位任务。人工托数", len(queue["manual"]))

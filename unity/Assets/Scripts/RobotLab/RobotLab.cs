@@ -16,6 +16,7 @@ namespace ZhiZai.Robotics
         [Serializable] sealed class Key { public string id; }
         Workbench bench;
         CrossingSkill learned;
+        string skillDir=>Path.Combine(Archive.Root,"crossing-v1");
         Session sim;
         StationView view;
         string url,plan,layout="plain",message="",shot;
@@ -84,6 +85,7 @@ namespace ZhiZai.Robotics
             sim?.Stop();
             view?.Dispose(); layout=scene;
             sim=new Session(next,plan);
+            learned=smoke?null:CrossingSkill.Find(skillDir,next);
             sim.finished=Save;
             view=new StationView(transform,next,Button);
             valid=true;Clear();
@@ -233,8 +235,10 @@ namespace ZhiZai.Robotics
                 switch(key)
                 {
                     case "LEARN":
-                        learned=CrossingSkill.Extract(sim);
-                        message=learned==null ? "NO VALID DEMO" : $"SAVED GAP {learned.margin*1000:F0} mm";break;
+                        var skill=CrossingSkill.Extract(sim);
+                        if(skill==null){message="NO VALID DEMO";break;}
+                        skill.Save(skillDir);learned=skill;
+                        message=$"SAVED GAP {learned.margin*1000:F0} mm";break;
                     case "SMART": StartAuto(true);break;
                     case "AUTO": StartAuto();break;
                     case "TAKE": sim.Take(Mode);message="";break;
