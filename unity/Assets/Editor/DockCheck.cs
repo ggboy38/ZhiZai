@@ -65,7 +65,19 @@ public static class DockCheck
                 for(int i=0;i<90;i++)Require(guided.feed.Guide(target,.11f)==null,"manual guide");
                 int saved=0;
                 guided.save=s=>saved++;
-                Require(guided.Confirm("desktop")==null && saved==0,"early learn");
+                Require(PortalRunner.Button(false,.55f) && PortalRunner.Button(true,.31f) &&
+                    !PortalRunner.Button(false,.31f) && !PortalRunner.Button(true,.1f),"button hysteresis");
+                var shifted=new Pose(target.position+new Vector3(.01f,-.025f,.026f),
+                    Quaternion.Euler(10,0,0)*RailFeed.Facing);
+                for(int i=0;i<12;i++)Require(guided.feed.Guide(shifted,.065f)==null,"offset guide");
+                Require(guided.Confirm("desktop")!=null,"unsafe raw grasp");
+                for(int i=0;i<40 && guided.Preview;i++)
+                {
+                    var pos=guided.feed.tcp.position;
+                    Require(guided.Assist("desktop")==null,"assisted guide");
+                    Require(Vector3.Distance(pos,guided.feed.tcp.position)<=.00601f && !guided.feed.held,"no jump");
+                }
+                Require(!guided.Preview && saved==0,"early learn");
                 while(guided.Active)guided.Advance();
                 Require(saved==1 && guided.portal.report.values.Count==0,"commit on retreat");
                 var tooHeavy=new PortalOrder.Item{length=490,width=380,height=190,grams=6001};

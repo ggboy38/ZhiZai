@@ -22,6 +22,18 @@ namespace ZhiZai.Robotics
         public bool Active => feed!=null && !feed.ready;
         public bool Preview => Active && feed.stage==RailFeed.Stage.Ready;
 
+        // Called once per simulation tick until accepted or rejected. Never change the box pose.
+        public string Assist(string source)
+        {
+            if(!Preview || !feed.AssistedTarget(out var goal,out float gap))return "B TO RECENTER";
+            string error=feed.Guide(goal,Mathf.MoveTowards(feed.spacing,gap,.001f));
+            if(error!=null)return error;
+            if(Vector3.Distance(goal.position,feed.tcp.position)>.00001f ||
+                Quaternion.Angle(goal.rotation,feed.tcp.rotation)>.05f ||
+                Mathf.Abs(feed.spacing-gap)>.00001f)return null;
+            return Confirm(source);
+        }
+
         public string Confirm(string source)
         {
             if(!Preview)return "WAIT FOR R6";

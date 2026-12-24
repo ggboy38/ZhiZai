@@ -323,7 +323,7 @@ namespace ZhiZai.Robotics
             view.ray.enabled=!g;
             view.ray.positionCount=2;
             view.ray.SetPosition(0,ray.origin);view.ray.SetPosition(1,hit?h.point:ray.GetPoint(3));
-            if (!g) {sim.clutch.Release();requireRelease=false;grasp=false;}
+            if (!g) {sim.clutch.Release();requireRelease=false;}
             grip=g && !requireRelease;
             if (t && !trigger)
             {

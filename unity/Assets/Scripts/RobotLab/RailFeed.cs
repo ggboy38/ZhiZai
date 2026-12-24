@@ -166,6 +166,23 @@ namespace ZhiZai.Robotics
             return err;
         }
 
+        // Constrain only the proposed pre-grasp. The arm still has to reach it via Guide.
+        public bool AssistedTarget(out Pose goal,out float gap)
+        {
+            goal=tcp;
+            var d=tcp.position-Pick;
+            float width=part.FeedWidth*.001f,length=part.FeedLength*.001f;
+            gap=Mathf.Clamp(spacing,.090f,Mathf.Min(.116f,width-.052f));
+            if(stage!=Stage.Ready || Mathf.Abs(d.x)>length*.22f || Mathf.Abs(d.z)>width*.22f ||
+                d.y<0 || d.y>.16f || Quaternion.Angle(tcp.rotation,Facing)>16)return false;
+            float margin=Mathf.Min(width*.039f,Mathf.Min(gap*.5f-.039f,(width-gap)*.5f-.026f));
+            float x=Mathf.Clamp(d.x,-length*.077f,length*.077f);
+            float z=Mathf.Clamp(d.z,-margin,margin);
+            if(margin<0 || !Seals(part,x,z,gap))return false;
+            goal=new Pose(Pick+new Vector3(x,Mathf.Clamp(d.y,.08f,.105f),z),Facing);
+            return true;
+        }
+
         public RailSkill Record(string source)
         {
             var delta=tcp.position-Pick;
