@@ -83,7 +83,7 @@ public static class ZhiZaiBuild
         Prepare();
         PlayerSettings.productName = "ZhiZai";
         PlayerSettings.companyName = "ZhiZai";
-        PlayerSettings.bundleVersion = "0.8.0";
+        PlayerSettings.bundleVersion = "0.9.0";
         PlayerSettings.defaultScreenWidth = 1366;
         PlayerSettings.defaultScreenHeight = 768;
         PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
@@ -98,6 +98,7 @@ public static class ZhiZaiBuild
     public static void Check()
     {
         ZhiZai.Robotics.RobotTest.Basics();
+        DockCheck.Run();
         var data = PlanSnapshot.Parse(File.ReadAllText("Assets/Resources/SixBox.json"));
         var replay = new Replay(data);
         if (replay.Count != 8 || Math.Abs(data.plan.offset - 17.5f) > .001f)

@@ -23,13 +23,13 @@ namespace ZhiZai
         private string source = "";
         private string status = "";
         private bool loading;
-        private bool smoke;
+        private bool smoke, dockLink;
         private string screenshot;
         private Rig rig;
 
         [Serializable] private sealed class LinkSettings
         {
-            public string url, id;
+            public string url, id, mode;
         }
 
         private void Awake()
@@ -44,6 +44,9 @@ namespace ZhiZai
             var config = Resources.Load<TextAsset>("ServiceEndpoint");
             if (config && Array.IndexOf(args, "-zhizai-api") < 0) server = config.text.Trim();
             if (Application.platform == RuntimePlatform.Android) ReadHeadsetLink();
+            var dock=Argument(args,"-dock","");
+            if(Application.platform==RuntimePlatform.Android && (dockLink || planId.Length==0))
+                dock=dockLink?planId:"practice";
             var gantry=Argument(args,"-gantry","");
             if(gantry.Length>0 && Application.platform!=RuntimePlatform.Android)
             {
@@ -62,6 +65,7 @@ namespace ZhiZai
             rig = gameObject.AddComponent<Rig>();
             rig.Bind(this);
             LoadSample();
+            if(dock.Length>0){OpenDock(dock);return;}
             if (Array.IndexOf(args,"-robot")>=0 || Array.IndexOf(args,"-robot-smoke")>=0)
             {
                 OpenRobot();
@@ -93,6 +97,8 @@ namespace ZhiZai
 
             Block("Task board", new Vector3(0, 1.85f, 3.6f), new Vector3(2.65f, .64f, .04f), floor, transform);
             panel = Label("", new Vector3(-1.22f, 2.09f, 3.57f), .074f, ink, transform);
+            DockButton("R6 TEACH",-.81f,()=>OpenDock("practice"));
+            DockButton("FLEET 500",0,()=>OpenDock("fleet"));
             AddButton("PREV", 0, () => Move(-1));
             AddButton("NEXT", 1, () => Move(1));
             AddButton("NEXT STOP", 2, GoToStop);
@@ -102,6 +108,20 @@ namespace ZhiZai
                 new Vector3(.70f,.15f,.06f),teal,transform,true);
             robot.AddComponent<WorldButton>().Action=OpenRobot;
             Label("ROBOT LAB",new Vector3(.66f,2.36f,3.52f),.062f,ink,transform);
+        }
+
+        private void DockButton(string caption,float x,Action action)
+        {
+            var b=Block(caption,new Vector3(x,1.37f,1.75f),new Vector3(.64f,.14f,.07f),teal,transform,true);
+            b.AddComponent<WorldButton>().Action=action;
+            Label(caption,new Vector3(x-.23f,1.416f,1.708f),.051f,ink,b.transform,false);
+        }
+
+        private void OpenDock(string id)
+        {
+            if(loading)return;
+            gameObject.SetActive(false);
+            new GameObject("R6 Dock").AddComponent<Robotics.PortalRunner>().OpenDock(this,server.Trim(),id);
         }
 
         private void OpenRobot()
@@ -286,6 +306,7 @@ namespace ZhiZai
                 var config = JsonUtility.FromJson<LinkSettings>(File.ReadAllText(path));
                 if (!string.IsNullOrWhiteSpace(config?.url) && !string.IsNullOrWhiteSpace(config.id))
                 {
+                    dockLink = config.mode=="dock";
                     server = config.url;
                     planId = config.id;
                 }
@@ -387,6 +408,7 @@ namespace ZhiZai
             planId = GUILayout.TextField(planId, 64);
             GUILayout.BeginHorizontal();
             GUI.enabled = !loading;
+            if (GUILayout.Button("R6 + FLEET")) OpenDock(planId.Trim().Length==0?"fleet":planId.Trim());
             if (GUILayout.Button("Load Web plan")) ReloadPlan();
             if (GUILayout.Button("Offline sample")) LoadSample();
             GUI.enabled = true;

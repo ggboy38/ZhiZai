@@ -66,6 +66,11 @@ function draw(){
  $("items").replaceChildren();
  $("meta").textContent=t?"第 "+t.stop+" 站　/　含托 "+kg(t.grams)+"　/　高 "+t.height+" mm":"本车已卸空";
  $("dispatch").textContent=!t?"可返回发车状态查看装车顺序。":order.gantry?(t.paths?"龙门预检通过　可查看下方绕行路径":"整单未装完，等待龙门预检"):t.robot?"机器人候选　进入 Unity 后校验可达性与路径":"转人工　托型、吸附许可、箱数或规格超出工位范围";
+ if(t && order.gantry){
+   const aperture=Math.min(v.height,v.door_height||v.height);
+   const limit=Math.min(1600,order.pallet.max_height,aperture-30);
+   $("meta").textContent+="　含托上限 "+limit+" mm　扣除 30 mm 后门洞余量 "+(aperture-t.height-30)+" mm";
+ }
  for(const a of (t?.items||[])){
    const row=make("div","");row.style.setProperty("--c",color(t.stop));
    row.append(make("b",a.code+"　"+kg(a.grams)),make("small",[a.length,a.width,a.height].join(" × ")+" mm　"+a.layer+" 层"+(a.rotated?"　旋转 90°":"")),make("small","支撑　"+(a.support||"托板")+"　上载 "+kg(t.items.filter(z=>z.column===a.column&&z.z>a.z).reduce((n,z)=>n+z.grams,0))));
@@ -120,6 +125,12 @@ async function progress(){
  const id=key;
  if(!id)return;
  clearTimeout(poll);
+ $("headset").hidden=!order.gantry;
+ if(order.gantry){
+  const link={mode:"dock",url:location.origin,id};
+  $("headset").href="data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(link));
+  $("headset").title="本机访问时需用 ADB 反向转发服务端口。上传前核对计划编号。";
+ }
  $("manifest").href="/api/v2/plans/"+id+"/manifest.csv";$("key").textContent=id;
  $("receipt").hidden=false;
  let pending=true;

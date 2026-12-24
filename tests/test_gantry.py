@@ -106,3 +106,26 @@ def test_rotated_payload_extents_and_encoder_profile():
                     )
         assert sum(m["op"] == "grip" for m in j["moves"]) == len(j["items"])
         assert trace(j)[-1] == 2 * j["dx"]
+
+def test_door_replanned_before_dispatch():
+    order = trial(500)
+    order.vehicle.door_height = 1500
+    result = solve(order)
+    assert not result["missing"]
+    assert result["pallets"][8]["height"] == 1160
+    assert max(t["height"] for t in result["pallets"]) <= 1470
+    assert len(result["pallets"]) == 55
+    for i in range(55):
+        assert trace(make_job(order, result, i))
+
+
+def test_clearance_applies_once_and_only_to_portal():
+    order = trial(1)
+    top = order.boxes[0].height + order.pallet.deck
+    order.pallet.max_height = top
+    order.vehicle.door_height = top + 30
+    assert solve(order)["pallets"][0]["height"] == top
+    order.vehicle.door_height -= 1
+    assert len(solve(order)["missing"]) == 1
+    order.gantry = False
+    assert not solve(order)["missing"]

@@ -1,0 +1,69 @@
+using System;
+using UnityEngine;
+
+namespace ZhiZai.Robotics
+{
+    // Interlocked pre-feed. The portal encoder clock advances only after a complete handoff.
+    public sealed class DockCycle
+    {
+        public readonly PortalMotion portal;
+        public RailFeed feed {get;private set;}
+        public RailSkill skill;
+        public int transfers,reuses;
+        public bool waiting;
+        public Action<RailSkill> save;
+        RailSkill pending;
+        int supplied=-1;
+        public DockCycle(PortalMotion p,RailSkill skill=null)
+        {
+            portal=p;portal.railZone=true;this.skill=skill;
+        }
+        public bool Home => !portal.held && portal.X==2450 && portal.Y==500 && portal.Z==2140 && portal.Angle==0;
+        public bool Active => feed!=null && !feed.ready;
+        public bool Preview => Active && feed.stage==RailFeed.Stage.Ready;
+
+        public string Confirm(string source)
+        {
+            if(!Preview)return "WAIT FOR R6";
+            var candidate=feed.Record(source);
+            if(candidate==null || !RailFeed.Probe(feed.part,candidate))return "CHECK GAP / LIFT / TILT";
+            pending=candidate;
+            feed.Begin(candidate);waiting=false;
+            return null;
+        }
+
+        public void Advance()
+        {
+            if(portal.index<portal.job.items.Length && supplied!=portal.index && Home && !Active)
+            {
+                var a=portal.job.items[portal.index];
+                if(RailFeed.Accepts(a))
+                {
+                    feed=new RailFeed(a);
+                    if(waiting)return;
+                    if(RailFeed.Probe(a,skill)){feed.Begin(skill);reuses++;}
+                    else feed.Begin();
+                }
+                else supplied=portal.index;
+            }
+            if(Active)
+            {
+                if(!Home)throw new InvalidOperationException("HANDOFF INTERLOCK");
+                if(Preview)return;
+                var error=feed.Step();
+                if(error!=null)throw new InvalidOperationException(feed.part.code+" "+error);
+                if(feed.ready)
+                {
+                    transfers++;supplied=portal.index;
+                    if(pending!=null){skill=pending;pending=null;save?.Invoke(skill);}
+                }
+            }
+            else
+            {
+                if(portal.NextGrip && supplied!=portal.index)
+                    throw new InvalidOperationException("NO HANDOFF");
+                portal.Tick();
+            }
+        }
+    }
+}

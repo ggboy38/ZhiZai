@@ -114,7 +114,7 @@ namespace ZhiZai.Robotics
             joints=q; index=settling=0; holding=false; distance=0;
         }
 
-        static bool Hits(Vector3 a,Vector3 b,float radius,Bounds obstacle)
+        internal static bool Hits(Vector3 a,Vector3 b,float radius,Bounds obstacle)
         {
             obstacle.Expand(radius*2);
             if (obstacle.Contains(a) || obstacle.Contains(b)) return true;

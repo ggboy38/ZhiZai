@@ -81,6 +81,8 @@ def validate(o, result):
             top = max(top, z + b.height)
         require(mass > 0 and mass <= p.payload and t["grams"] == p.tare + mass)
         require(t["height"] == top <= min(v.height, v.door_height or v.height, p.max_height))
+        if o.gantry:
+            require(top <= 1600 and top + 30 <= min(v.height, v.door_height or v.height))
         require(t["robot"] == eligible(p, t["items"], boxes))
     for miss in result["missing"]:
         require(miss["code"] in boxes and miss["code"] not in seen and miss["reason"])

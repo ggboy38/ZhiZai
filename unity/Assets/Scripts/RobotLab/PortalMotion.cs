@@ -8,17 +8,20 @@ namespace ZhiZai.Robotics
     // Encoder units are half millimetres or half degrees. Every move drives one axis.
     [Serializable] public sealed class PortalOrder
     {
-        public string id;
+        public string id,strategy;
         public int count;
         public Truck vehicle;
         public Barrier[] walls;
+        public Route[] routes;
+        [Serializable] public sealed class Route { public int truck; public Stop[] steps; }
+        [Serializable] public sealed class Stop { public int stop,boxes,pallets,grams; public string[] unload; }
         public Job[] jobs;
-        [Serializable] public sealed class Truck { public int length,width,height; }
+        [Serializable] public sealed class Truck { public int length,width,height,door_width,door_height; }
         [Serializable] public sealed class Barrier { public int left,right,low,high; }
         [Serializable] public sealed class Job
         {
             public string version,pallet;
-            public int truck,detours;
+            public int truck,detours,stop;
             public bool done;
             public float dx,dy;
             public Item[] items;
@@ -60,9 +63,16 @@ namespace ZhiZai.Robotics
         public bool docked {get;private set;}
         public string phase {get;private set;}="FEED";
         int step,speed,dwell;
+        internal bool railZone;
+        public bool NextGrip => step<job.moves.Length && job.moves[step].op=="grip";
         public PortalMotion(PortalOrder source,int i)
         {
             order=source;number=i;job=order.jobs[i];
+            var v=source.vehicle;
+            float clear=v.door_height>0 ? Math.Min(v.height,v.door_height) : v.height;
+            foreach(var a in job.items)
+                Check(a.z+a.height+30<=clear && a.x>=0 && a.x+a.length<=1200 &&
+                    a.y>=0 && a.y+a.width<=1000,"DOOR OR DECK");
             Check(job.version=="portal-1" && job.items.Length>0 && job.moves.Length>0,"VERSION");
         }
         static void Check(bool ok,string msg) { if(!ok)throw new InvalidOperationException(msg); }
@@ -96,6 +106,14 @@ namespace ZhiZai.Robotics
             }
             float l=Math.Min(X,x)-rx,r=Math.Max(X,x)+rx,b=Math.Min(Y,y)-ry,t=Math.Max(Y,y)+ry;
             bool Hits(float u,float v,float w,float h)=>l<w && r>u && b<h && t>v;
+            if(railZone)
+            {
+                // The R6 must be parked before this axis moves. Include column and parked tool envelopes.
+                Check(bottom>=1250 || !Hits(2310,-850,3220,-590),"PARKED R6");
+                Check(bottom>=430 || !Hits(2025,-158,2875,-102),"HANDOFF GUARD");
+                Check(bottom>=400 || !Hits(2150,-1070,2870,-370),"FEED TABLE");
+                Check(bottom>=350 || !Hits(2845,-1100,3315,900),"GROUND RAIL");
+            }
             if(bottom<2000)
                 foreach(var wall in order.walls)
                     Check(!Hits(wall.left,wall.low,wall.right,wall.high),"BARRIER");
@@ -114,7 +132,9 @@ namespace ZhiZai.Robotics
             Check(axis==4 ? Depth==0 : Side==job.dy,"LANE");
             if(axis!=5)return;
             var v=order.vehicle;
-            Check(next>=-v.length-380 && Mathf.Abs(Side)+520<=v.width*.5f,"TRUCK BOUNDS");
+            float doorWidth=v.door_width>0 ? Math.Min(v.width,v.door_width) : v.width;
+            Check(next>=-v.length-380 && Mathf.Abs(Side)+520<=doorWidth*.5f,"TRUCK BOUNDS");
+            if(next==job.dx)Check(next+1200<=-400,"TAIL OVERHANG");
             for(int k=0;k<number;k++)
             {
                 var p=order.jobs[k];

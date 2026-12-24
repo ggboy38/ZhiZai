@@ -27,6 +27,13 @@ Get-ChildItem -LiteralPath (Join-Path $referenceProject 'Assets/Resources') -Fil
 Copy-Item -LiteralPath (Join-Path $referenceProject 'ProjectSettings/XRPackageSettings.asset') -Destination (Join-Path $outputProject 'ProjectSettings')
 $localPackages = New-Item -Path (Join-Path $outputProject 'LocalPackages') -ItemType Directory
 Copy-Item -LiteralPath $sdk -Destination $localPackages.FullName -Recurse
+# The reference may omit CLIB (optional online services). Keep the XR runtime intact.
+$platform = Join-Path $localPackages.FullName 'com.unity.xr.picoxr/Platform'
+if ((Test-Path $platform) -and !(Test-Path "$platform/Scripts/CLIB")) {
+    Rename-Item -LiteralPath $platform -NewName 'Platform~'
+    if (Test-Path "$platform.meta") { Rename-Item -LiteralPath "$platform.meta" -NewName 'Platform.meta~' }
+    Write-Warning 'PICO Platform CLIB absent. Staging XR without optional online services.'
+}
 $packagesFile = Join-Path $outputProject 'Packages/manifest.json'
 $manifest = Get-Content -LiteralPath $packagesFile -Raw | ConvertFrom-Json -AsHashtable
 $reference = Get-Content -LiteralPath (Join-Path $referenceProject 'Packages/manifest.json') -Raw | ConvertFrom-Json -AsHashtable

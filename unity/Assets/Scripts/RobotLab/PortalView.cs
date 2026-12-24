@@ -8,6 +8,10 @@ namespace ZhiZai.Robotics
     {
         readonly Transform root,bridge,slider,rod,pad;
         readonly Camera cam;
+        readonly DockModel rail;
+        public Camera Camera => cam;
+        public DockCycle cycle;
+        public bool headset;
         readonly Dictionary<string, Material> materials=new Dictionary<string, Material>();
         readonly float truckLength;
         readonly List<Transform> trays=new List<Transform>();
@@ -38,16 +42,24 @@ namespace ZhiZai.Robotics
             t.GetComponent<Renderer>().sharedMaterial=mat;
             return t;
         }
-        public PortalView(Transform parent,PortalOrder order)
+        public PortalView(Transform parent,PortalOrder order,bool dock=false)
         {
             root=parent;
+            if(dock)mode=3;
             cam=Group(root,"Dock camera",Vector3.zero).gameObject.AddComponent<Camera>();
             cam.clearFlags=CameraClearFlags.SolidColor;cam.backgroundColor=new Color(.035f,.07f,.107f);
             cam.fieldOfView=39;cam.nearClipPlane=.04f;cam.farClipPlane=55;
-            RenderSettings.ambientLight=new Color(.68f,.72f,.8f);
+            RenderSettings.ambientMode=UnityEngine.Rendering.AmbientMode.Flat;
+            RenderSettings.ambientLight=new Color(.58f,.65f,.73f);
             var light=Group(root,"Bay light",Vector3.zero).gameObject.AddComponent<Light>();
             light.type=LightType.Directional;light.intensity=1.12f;light.shadowStrength=.52f;
-            light.transform.rotation=Quaternion.Euler(56,-30,0);light.shadows=LightShadows.Soft;
+            light.transform.rotation=Quaternion.Euler(56,-30,0);light.shadows=Application.platform==RuntimePlatform.Android?LightShadows.None:LightShadows.Soft;
+            if(dock)
+            {
+                var fill=Group(root,"Cool fill",Vector3.zero).gameObject.AddComponent<Light>();
+                fill.type=LightType.Directional;fill.intensity=.52f;
+                fill.color=new Color(.75f,.86f,1f);fill.transform.rotation=Quaternion.Euler(35,134,0);
+            }
             var v=order.vehicle;
             truckLength=v.length;
             Part(root,"Yard",V(-4000,500,-1160),V(38000,26000,120),"475761");
@@ -114,7 +126,7 @@ namespace ZhiZai.Robotics
                     Wheel(430,66,132,"424F57");Wheel(205,92,143,"BFCFD8");
                 }
             }
-            Part(root,"Door",V(-400,500,v.height+35),V(75,v.width+100,70),Metal);
+            if(!dock)Part(root,"Door",V(-400,500,v.height+35),V(75,v.width+100,70),Metal);
             foreach(var w in order.walls)
             {
                 var body=Group(root,"Exclusion post",V((w.left+w.right)*.5f,(w.low+w.high)*.5f,0));
@@ -123,13 +135,13 @@ namespace ZhiZai.Robotics
             }
             foreach(int z in new[]{-980,1980})
             {
-                foreach(int x in new[]{-160,3100})
+                foreach(int x in new[]{-160,dock?3480:3100})
                 {
                     Part(root,"Column",V(x,z,1280),V(110,110,2560),Blue);
                     Part(root,"Base",V(x,z,100),V(180,180,330),Gold);
                 }
-                Part(root,"Longitudinal rail",V(1470,z,2490),V(3460,110,150),Blue);
-                Part(root,"Linear bearing",V(1470,z,2570),V(3460,75,20),Metal);
+                Part(root,"Longitudinal rail",V(dock?1660:1470,z,2490),V(dock?3840:3460,110,150),Blue);
+                Part(root,"Linear bearing",V(dock?1660:1470,z,2570),V(dock?3840:3460,75,20),Metal);
             }
             bridge=Group(root,"J1",Vector3.zero);
             Part(bridge,"Crossbeam",V(0,500,2640),V(160,3140,160),Gold);
@@ -149,6 +161,15 @@ namespace ZhiZai.Robotics
                 var roller=Part(root,"Roller",V(2065+i*70,500,375),V(50,50,850),Metal,true);
                 roller.localRotation=Quaternion.Euler(90,0,0);roller.localScale=new Vector3(.05f,.425f,.05f);
             }
+            if(dock)
+            {
+                rail=new DockModel(root,v);
+                Part(root,"Feed station",new Vector3(2.51f,.16f,-.72f),new Vector3(.72f,.43f,.7f),Blue);
+                for(int i=0;i<10;i++)Part(root,"Feed roller",new Vector3(2.195f+i*.07f,.3875f,-.72f),
+                    new Vector3(.061f,.025f,.68f),Metal);
+                Part(root,"Rail guard",RailFeed.Guard.center,RailFeed.Guard.size,Gold);
+                Part(root,"Track foundation",new Vector3(3.08f,.045f,-.10f),new Vector3(.47f,.24f,2.05f),Blue);
+            }
             for(int i=0;i<6;i++)Part(root,"Table rail",V(100+i*200,500,-30),V(80,2600,60),Metal);
         }
 
@@ -161,8 +182,9 @@ namespace ZhiZai.Robotics
             }
             restored=false;
             tray=Group(root,job.pallet,Vector3.zero);trays.Add(tray);
-            for(int i=0;i<8;i++)Part(tray,"Deck",V(600,62.5f+125*i,126),V(1200,112,28),"BA8856");
-            for(int i=0;i<3;i++)
+            if(rail!=null)rail.Tray(tray);
+            else for(int i=0;i<8;i++)Part(tray,"Deck",V(600,62.5f+125*i,126),V(1200,112,28),"BA8856");
+            if(rail==null)for(int i=0;i<3;i++)
             {
                 Part(tray,"Skid",V(600,60+i*440,15),V(1200,115,30),"916541");
                 for(int j=0;j<3;j++)Part(tray,"Block",V(70+j*530,60+i*440,71),V(130,110,82),"AB794A");
@@ -208,7 +230,8 @@ namespace ZhiZai.Robotics
                 RenderTexture.ReleaseTemporary(target);Object.Destroy(texture);
             }
         }
-        public void Next(){mode=(mode+1)%3;zoom=1;}
+        public void Frame(int index){mode=index;zoom=1;}
+        public void Next(){mode=(mode+1)%(rail==null?3:4);zoom=1;}
         public void Draw(PortalMotion m,bool complete)
         {
             bridge.localPosition=V(m.X,0,0);
@@ -235,6 +258,15 @@ namespace ZhiZai.Robotics
                     }
                 }
             }
+            if(cycle!=null && cycle.feed!=null)
+            {
+                rail.Draw(cycle.feed);
+                if(cycle.Active)boxes[m.index].localPosition=cycle.feed.Center;
+            }
+            if(cycle!=null && m.index<boxes.Count && !cycle.Active && !m.held &&
+                RailFeed.Accepts(m.job.items[m.index]) && cycle.feed?.part!=m.job.items[m.index])
+                boxes[m.index].gameObject.SetActive(false);
+            if(headset)return;
             if(Input.GetKeyDown(KeyCode.C))Next();
             if(Input.GetMouseButton(1))
             {
@@ -244,8 +276,9 @@ namespace ZhiZai.Robotics
             zoom=Mathf.Clamp(zoom-Input.mouseScrollDelta.y*.08f,.42f,2f);
             bool wide=mode==2 || (mode==0 && (complete || m.phase=="LOAD TRUCK"));
             var target=wide?V(-truckLength*.5f-710,500,580):mode==1?V(m.X,m.Y,m.Z-100):V(1250,500,1280);
-            var r=Quaternion.Euler(wide?34:pitch,wide?yaw+9:yaw,0);
-            float radius=wide?truckLength*.001f+3.5f:mode==1?2.5f:5.6f;
+            if(mode==3 && !wide)target=new Vector3(2.59f,.61f,-.18f);
+            var r=Quaternion.Euler(wide?34:pitch,wide?yaw+9:mode==3?yaw+72:yaw,0);
+            float radius=wide?truckLength*.001f+3.5f:mode==1?2.5f:mode==3?2.85f:5.6f;
             cam.transform.SetPositionAndRotation(target-r*Vector3.forward*radius*zoom,r);
         }
     }

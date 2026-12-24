@@ -1,0 +1,259 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.XR;
+
+namespace ZhiZai.Robotics
+{
+    public sealed partial class PortalRunner
+    {
+        DockCycle cycle;
+        RailSkill skill;
+        Workbench bench;
+        bool dock,xr,queueTeach,aligned,armed,grip,confirm,wasA,wasB,wasX,wasY,wasT,wasStick;
+        string offline,hint="",strategy="";
+        int railCount,reusedCount,station;
+        TextMesh panel;
+        Transform origin;
+        readonly Clutch clutch=new Clutch();
+        readonly List<XRInputSubsystem> inputs=new List<XRInputSubsystem>();
+        Pose hand;
+        float adjust;
+        float truckDepth;
+        PortalOrder.Route[] routes;
+        bool viewReady => panel!=null;
+        void ShowError(string reason)
+        {
+            var camera=new GameObject("XR error camera",typeof(Camera)).transform;
+            camera.SetParent(transform,false);
+            var label=new GameObject("Error",typeof(TextMesh)).GetComponent<TextMesh>();
+            label.transform.SetParent(camera,false);
+            label.transform.localPosition=Vector3.forward*1.5f;
+            label.font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            label.GetComponent<MeshRenderer>().sharedMaterial=label.font.material;
+            label.fontSize=48;label.characterSize=.006f;label.anchor=TextAnchor.MiddleCenter;
+            label.text=reason+"   /   Y  BACK";
+        }
+        string Dispatch()
+        {
+            if(routes==null || motion==null)return "";
+            var job=motion.job;
+            foreach(var row in routes)
+                if(row.truck==job.truck && row.steps!=null)
+                    foreach(var stop in row.steps)
+                        if(stop.stop==job.stop)
+                            return $"STOP {job.stop}   UNLOAD {stop.unload.Length} PALLETS   {stop.boxes} BOXES LEFT";
+            return "";
+        }
+        public void OpenDock(Workbench owner,string endpoint,string id)
+        {
+            dock=true;bench=owner;xr=Application.platform==RuntimePlatform.Android;
+            var args=Environment.GetCommandLineArgs();
+            bool smoke=Array.IndexOf(args,"-gantry-check")>=0;
+            paused=xr;speed=xr?2:6;
+            skill=smoke?null:RailSkill.Read();
+            applicationFocus=true;
+            Bind(endpoint,id,smoke);
+        }
+        bool applicationFocus;
+        void OnApplicationPause(bool sleep)
+        {
+            applicationFocus=!sleep;
+            if(sleep && dock)Disarm();
+        }
+        void Disarm()
+        {
+            paused=true;armed=grip=confirm=false;
+            clutch.Release();
+        }
+        void PrepareDock(PortalOrder order)
+        {
+            Debug.Log($"DOCK_READY xr={xr} head={InputDevices.GetDeviceAtXRNode(XRNode.Head).name} count={order.count} strategy={order.strategy}");
+            strategy=order.strategy=="底面优先"?"FOOTPRINT":order.strategy=="重件优先"?"MASS":order.strategy=="承载优先"?"SUPPORT":"WEB";
+            routes=order.routes;
+            truckDepth=order.vehicle.length*.001f;
+            if(!xr)return;
+            view.headset=true;
+            origin=new GameObject("XR stage").transform;
+            origin.SetParent(transform,false);
+            view.Camera.transform.SetParent(origin,false);
+            var text=new GameObject("Dock instructions");
+            panel=text.AddComponent<TextMesh>();
+            panel.font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            panel.GetComponent<MeshRenderer>().sharedMaterial=panel.font.material;
+            panel.fontSize=56;panel.characterSize=.004f;
+            panel.anchor=TextAnchor.MiddleCenter;panel.alignment=TextAlignment.Center;
+            panel.color=Color.white;
+            var back=GameObject.CreatePrimitive(PrimitiveType.Cube);
+            back.name="Status board";back.GetComponent<Collider>().enabled=false;
+            back.transform.SetParent(panel.transform,false);
+            back.transform.localScale=new Vector3(8.5f,1.37f,.03f);
+            back.transform.localPosition=Vector3.forward*.06f;
+            back.GetComponent<Renderer>().material.color=new Color(.015f,.05f,.09f);
+            PositionStage();
+            DockStatus();
+        }
+        void PositionStage()
+        {
+            // Change observation point only by explicit command. No automatic camera rides.
+            origin.position=station==0?new Vector3(2.40f,0,-1.94f):
+                station==1?new Vector3(.8f,0,-2.4f):new Vector3(-truckDepth*.5f-.4f,1.5f,-truckDepth*.78f);
+            panel.transform.SetParent(origin,false);
+            panel.transform.localPosition=new Vector3(0,1.61f,1.01f);
+            panel.transform.localScale=Vector3.one*.133f;
+        }
+        void CloseDock()
+        {
+            if(bench)bench.gameObject.SetActive(true);
+            gameObject.SetActive(false);
+            Destroy(gameObject);
+        }
+        void SaveSkill(RailSkill value)
+        {
+            skill=value;
+            try {value.Save();hint="SAVED  "+value.carton;Debug.Log("DOCK_SKILL "+JsonUtility.ToJson(value));}
+            catch(Exception e){hint="SESSION ONLY";Debug.LogWarning(e.Message);}
+        }
+        void Advance()
+        {
+            if(!dock){motion.Tick();return;}
+            cycle.Advance();
+            if(cycle.Preview){aligned=false;clutch.Release();hint="MOVE ABOVE SEAM";}
+        }
+        void Teach()
+        {
+            if(cycle==null || complete || fault!=null)return;
+            if(cycle.Preview)
+            {
+                // Exit via a controlled approach, never discard a held box.
+                if(!aligned || Quaternion.Angle(cycle.feed.tcp.rotation,RailFeed.Facing)>8 ||
+                    Vector3.Distance(cycle.feed.tcp.position,cycle.feed.Pick+Vector3.up*.09f)>.003f)
+                {aligned=false;hint="RECENTER";return;}
+                cycle.feed.Begin();cycle.waiting=queueTeach=false;hint="AUTO";return;
+            }
+            queueTeach=cycle.waiting=!queueTeach;
+            paused=false;
+            hint=queueTeach?"NEXT R6 BOX":"AUTO";
+        }
+        void Guide()
+        {
+            var f=cycle.feed;
+            Pose target=f.tcp;
+            if(!aligned)
+            {
+                target=new Pose(f.Pick+Vector3.up*.09f,RailFeed.Facing);
+                if(Vector3.Distance(target.position,f.tcp.position)<.0001f && Quaternion.Angle(target.rotation,f.tcp.rotation)<.1f)
+                {aligned=true;clutch.Release();}
+                confirm=false;
+            }
+            else if(xr)
+            {
+                if(grip)target=clutch.Map(hand,f.tcp,.28f);
+                else clutch.Release();
+            }
+            else
+            {
+                float Axis(KeyCode a,KeyCode b)=>(Input.GetKey(a)?1:0)-(Input.GetKey(b)?1:0);
+                target.position+=new Vector3(Axis(KeyCode.D,KeyCode.A),Axis(KeyCode.E,KeyCode.Q),Axis(KeyCode.W,KeyCode.S))*.001f;
+                adjust=Axis(KeyCode.RightBracket,KeyCode.LeftBracket);
+            }
+            var error=f.Guide(target,Mathf.Clamp(f.spacing+adjust*.0008f,.064f,.116f));
+            hint=error??(aligned?"TRIGGER TO TEST":"ALIGNING");
+            if(confirm && aligned && error==null)
+            {
+                var result=cycle.Confirm(xr?"vr":"desktop");
+                hint=result??"TESTING GRIP";
+                if(result==null){queueTeach=false;clutch.Release();}
+            }
+            confirm=false;
+        }
+        static bool PoseOf(InputDevice device,out Pose pose)
+        {
+            pose=Pose.identity;
+            if(!device.isValid || !device.TryGetFeatureValue(CommonUsages.isTracked,out bool tracked) ||
+                !tracked || !Rig.Pose(device,out var pos,out var rot))return false;
+            pose=new Pose(pos,rot);return true;
+        }
+        bool DockInput()
+        {
+            if(!xr)
+            {
+                if(Input.GetKeyDown(KeyCode.Escape)){CloseDock();return true;}
+                if(Input.GetKeyDown(KeyCode.P))paused=!paused;
+                if(Input.GetKeyDown(KeyCode.T))Teach();
+                if(!paused && cycle!=null && cycle.Preview && Input.GetKeyDown(KeyCode.Return))confirm=true;
+                return false;
+            }
+            var left=InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
+            left.TryGetFeatureValue(CommonUsages.secondaryButton,out bool y);
+            if(y && !wasY){CloseDock();return true;}wasY=y;
+            if(!origin)return false;
+            var right=InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+            if(!applicationFocus || !PoseOf(InputDevices.GetDeviceAtXRNode(XRNode.Head),out var head) ||
+                !PoseOf(right,out hand) || !right.TryGetFeatureValue(CommonUsages.gripButton,out bool g) ||
+                !right.TryGetFeatureValue(CommonUsages.triggerButton,out bool t) ||
+                !right.TryGetFeatureValue(CommonUsages.primaryButton,out bool a) ||
+                !right.TryGetFeatureValue(CommonUsages.secondaryButton,out bool b))
+            {
+                Disarm();hint="TRACKING LOST";DockStatus();return false;
+            }
+            SubsystemManager.GetInstances(inputs);
+            bool floor=inputs.Exists(s=>s.running && (s.GetTrackingOriginMode()&TrackingOriginModeFlags.Floor)!=0);
+            origin.localPosition=new Vector3(origin.localPosition.x,(station==2?1.5f:0)+(floor?0:1.55f),origin.localPosition.z);
+            panel.transform.localPosition=new Vector3(0,floor?1.61f:.06f,1.01f);
+            view.Camera.transform.localPosition=head.position;
+            view.Camera.transform.localRotation=head.rotation;
+            if(!armed)
+            {
+                if(!g && !t && !a && !b)
+                {
+                    armed=true;wasA=wasB=wasT=false;hint="A TO START";
+                    Debug.Log("DOCK_TRACKING_READY head and right grip/trigger/A/B");
+                }
+                return false;
+            }
+            left.TryGetFeatureValue(CommonUsages.primaryButton,out bool x);
+            left.TryGetFeatureValue(CommonUsages.primary2DAxisClick,out bool stick);
+            if(x && !wasX && !g){station=(station+1)%3;PositionStage();}
+            if(stick && !wasStick)speed=speed==1?2:speed==2?8:speed==8?24:1;
+            if(a && !wasA && !g)
+            {
+                if(status=="CONNECTION LOST")retry=true;
+                else {paused=!paused;clutch.Release();confirm=false;hint="";}
+            }
+            if(b && !wasB && !g)Teach();
+            grip=g;
+            if(!g){clutch.Release();confirm=false;}
+            if(t && !wasT && g && !paused && cycle!=null && cycle.Preview)confirm=true;
+            right.TryGetFeatureValue(CommonUsages.primary2DAxis,out var axis);
+            adjust=Mathf.Abs(axis.x)>.35f?axis.x:0;
+            wasA=a;wasB=b;wasX=x;wasT=t;wasStick=stick;
+            return false;
+        }
+        string Description()
+        {
+            string state=cycle!=null && cycle.Active?"R6 "+cycle.feed.stage.ToString():motion?.phase;
+            if(cycle!=null && cycle.Preview)
+            {
+                var f=cycle.feed;var d=(f.tcp.position-f.Pick)*1000;
+                state=$"{f.part.code}   GAP {f.spacing*1000:F0}   LIFT {d.y:F0}   X {d.x:F0}   Z {d.z:F0} mm";
+            }
+            if(station==2)return Dispatch();
+            return $"{strategy}   {state}   {hint}";
+        }
+        void DockStatus()
+        {
+            if(!panel)return;
+            panel.text=$"ZHIZAI   {verified}/{total}   {speed}x   {(paused?"PAUSED":"")}   {status}\n"+
+                (fault??Description())+"\nA  RUN/PAUSE    B  TEACH    X  VIEW    Y  BACK\nGRIP  GUIDE    STICK  GAP    TRIGGER  TEST";
+        }
+        void DockGui()
+        {
+            GUILayout.BeginArea(new Rect(12,95,Screen.width-24,92),GUI.skin.box);
+            GUILayout.Label(Description()+$"    R6 {railCount+(complete?0:cycle?.transfers??0)}    REUSE {reusedCount+(complete?0:cycle?.reuses??0)}");
+            GUILayout.Label(Dispatch());
+            GUILayout.Label("T  TEACH NEXT R6    WASD  OFFSET    Q/E  LIFT    [ ]  SPACING    ENTER  TEST    ESC  BACK");
+            GUILayout.EndArea();
+        }
+    }
+}

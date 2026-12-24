@@ -147,6 +147,14 @@ with TemporaryDirectory() as tmp:
             page.click("#close")
             page.click("#commit")
             expect(page.locator("#runs")).to_contain_text("0 / 500")
+            link = page.locator("#headset")
+            expect(link).to_be_visible()
+            config = link.evaluate("a => JSON.parse(decodeURIComponent(a.href.split(',')[1]))")
+            assert config == {
+                "mode": "dock",
+                "url": f"http://127.0.0.1:{port}",
+                "id": page.locator("#key").inner_text(),
+            }
             if os.getenv("BULK_PREVIEW"):
                 page.screenshot(path="local-data/gantry080.png", full_page=True)
             assert not errors, errors

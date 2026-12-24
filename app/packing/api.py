@@ -183,7 +183,7 @@ def router(database):
         with closing(connect()) as db:
             done = completed(db, key)
         jobs = [
-            dict(**make_job(o, result, i), done=t["id"] in done)
+            dict(**make_job(o, result, i), done=t["id"] in done, stop=t["stop"])
             for i, t in enumerate(result["pallets"])
         ]
         return {
@@ -191,6 +191,8 @@ def router(database):
             "jobs": jobs,
             "vehicle": o.vehicle,
             "walls": o.barriers,
+            "strategy": result["strategy"],
+            "routes": result["routes"],
             "count": len(o.boxes),
         }
 

@@ -22,6 +22,7 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--demo", type=int, choices=[100, 500])
     group.add_argument("--gantry", type=int, choices=[100, 500])
+    parser.add_argument("--dock", action="store_true", help="Use R6 infeed for portal orders")
     parser.add_argument("--web-only", action="store_true", help="Print URL and serve without GUI")
     args = parser.parse_args()
     player = ROOT / "Windows/ZhiZai.exe"
@@ -85,6 +86,8 @@ def main():
                         queue = api(f"plans/{key}/progress")
                         if queue["pending"]:
                             flag = "-gantry" if queue.get("kind") == "gantry" else "-bulk"
+                            if args.dock and flag == "-gantry":
+                                flag = "-dock"
                             print("续作编号", key, flush=True)
                             process = subprocess.Popen(
                                 [str(player), "-robot", flag, key, "-zhizai-api", host]

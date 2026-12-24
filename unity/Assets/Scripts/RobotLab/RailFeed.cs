@@ -1,0 +1,236 @@
+using System;
+using System.IO;
+using UnityEngine;
+using Item = ZhiZai.Robotics.PortalOrder.Item;
+
+namespace ZhiZai.Robotics
+{
+    [Serializable]
+    public sealed class RailSkill
+    {
+        public string version,source,carton;
+        public int length,width,height,grams;
+        public float u,v,lift,spacing;
+        public const string Version="r6-dual-infeed-1";
+
+        public bool Fits(Item a) => version==Version && (source=="vr" || source=="desktop") &&
+            !string.IsNullOrEmpty(carton) && grams>0 && grams<=6000 && Math.Abs((long)grams-a.grams)<=750 &&
+            length>=160 && width>=160 && height>=80 && Mathf.Abs(length-a.FeedLength)<=100 &&
+            Mathf.Abs(width-a.FeedWidth)<=100 && Mathf.Abs(height-a.height)<=100 &&
+            Mathf.Abs(u)<=.08f && Mathf.Abs(v)<=.04f && lift>=.075f && lift<=.112f &&
+            spacing>=.064f && spacing<=.116f && RailFeed.Accepts(a) &&
+            RailFeed.Seals(a,u*a.FeedLength*.001f,v*a.FeedWidth*.001f,spacing);
+
+        static string FileName => Path.Combine(Application.persistentDataPath,Version+".json");
+        public static RailSkill Read()
+        {
+            try
+            {
+                var info=new FileInfo(FileName);
+                if(info.Exists && info.Length<2048)return JsonUtility.FromJson<RailSkill>(File.ReadAllText(FileName));
+            }
+            catch(Exception e){Debug.LogWarning(e.Message);}
+            return null;
+        }
+        internal void Save()
+        {
+            File.WriteAllText(FileName,JsonUtility.ToJson(this,true));
+        }
+    }
+
+    // Ground axis feeds the portal at its existing pickup station. World metres, Y up.
+    // The last 26 mm are the difference between R6's original and dual TCPs.
+    public sealed class RailFeed
+    {
+        public enum Stage { Ready, Approach, Seal, Lift, Transfer, Lower, Vent, Retreat, Return, Clear }
+        public const float StartZ=-.72f,EndZ=.5f,Table=.4f,BaseX=3.08f,BaseY=.35f;
+        public static readonly Quaternion Facing=Quaternion.Euler(0,-90,0);
+        public static readonly Vector3 Park=new Vector3(2.51f,.84f,StartZ);
+        public static readonly Bounds Guard=new Bounds(new Vector3(2.45f,.215f,-.13f),new Vector3(.85f,.43f,.055f));
+        static readonly Bounds[] Obstacles={
+            Guard, new Bounds(new Vector3(2.45f,.2f,.5f),new Vector3(.9f,.4f,.9f)),
+            new Bounds(new Vector3(2.51f,.2f,StartZ),new Vector3(.72f,.4f,.7f)),
+            new Bounds(new Vector3(3.08f,.09f,-.1f),new Vector3(.43f,.18f,2))
+        };
+        public static bool Accepts(Item a) => a.grams>0 && a.grams<=6000 &&
+            a.FeedLength>=160 && a.FeedLength<=550 && a.FeedWidth>=160 && a.FeedWidth<=480 &&
+            a.height>=80 && a.height<=340;
+
+        // Two 19 mm lips, a central 38 mm tape strip and a 6 mm rim reserve.
+        public static bool Seals(Item a,float x,float z,float gap)
+        {
+            if(!Accepts(a) || !(gap>=.064f && gap<=.116f && Mathf.Abs(x)+.025f<=a.FeedLength*.0005f))return false;
+            float left=z-gap*.5f,right=z+gap*.5f;
+            return left<=-.038f && right>=.038f && Mathf.Max(-left,right)+.025f<=a.FeedWidth*.0005f;
+        }
+
+        public readonly Item part;
+        public Stage stage {get;private set;}
+        public float slide {get;private set;}=StartZ;
+        public float[] joints {get;private set;}
+        public Pose tcp {get;private set;}=new Pose(Park,Facing);
+        public bool held {get;private set;}
+        public bool reused {get;private set;}
+        public bool ready => stage==Stage.Clear;
+        public float spacing {get;private set;}=.096f;
+        public Vector3 Pivot => new Vector3(BaseX,BaseY,slide);
+        public Vector3 Pick => new Vector3(2.51f,Table+part.height*.001f,StartZ);
+        public Vector3 Place => new Vector3(2.45f,Pick.y,EndZ);
+        public Vector3 Center => (held ? tcp.position-offset : stage>=Stage.Retreat ? Place : Pick)
+            - Vector3.up*(part.height*.0005f);
+        public float clearance {get;private set;}=.09f;
+        public Bounds? obstruction;
+        Vector3 offset;
+        int dwell;
+        readonly Vector3[] links=new Vector3[6];
+
+        public RailFeed(Item a)
+        {
+            part=a;
+            if(!Accepts(a))throw new InvalidOperationException("R6 PAYLOAD");
+            string error=Move(tcp,StartZ,true);
+            if(error!=null)throw new InvalidOperationException(error);
+        }
+
+        static bool Overlap(Bounds a,Bounds b)
+        {
+            a.Expand(-.0002f);
+            return a.Intersects(b);
+        }
+
+        string Collision(Pose tip,float rail,float[] q)
+        {
+            Vector3 origin=new Vector3(BaseX,BaseY,rail);
+            var pose=Arm.FK(q,links);
+            for(int k=0;k<6;k++)links[k]=origin+Facing*links[k];
+            Vector3 point=origin+Facing*(pose.position-pose.rotation*Vector3.up*.026f);
+            if(Vector3.Distance(point,tip.position)>.00015f)return "TCP ERROR";
+            if(held && Quaternion.Angle(tip.rotation,Facing)>.1f)return "LOAD TILT";
+            var box=new Bounds(held?point-offset-Vector3.up*(part.height*.0005f):Center,
+                new Vector3(part.FeedLength,part.height,part.FeedWidth)*.001f);
+            var bar=new Bounds(point+tip.rotation*Vector3.up*.073f,new Vector3(.09f,.053f,.18f));
+            bool LinkHit(Bounds b) => Cell.Hits(origin,links[0],.075f,b) ||
+                Cell.Hits(links[0],links[1],.052f,b) || Cell.Hits(links[1],links[2],.05f,b);
+            if(LinkHit(box) || Overlap(bar,box))return "ARM / CARTON";
+            var post=new Bounds(origin+Vector3.up*.105f,new Vector3(.13f,.21f,.13f));
+            if(Cell.Hits(links[1],links[2],.05f,post) || Overlap(box,post))return "SELF CONTACT";
+            for(int i=0;i<Obstacles.Length+(obstruction.HasValue?1:0);i++)
+            {
+                var b=i<Obstacles.Length?Obstacles[i]:obstruction.Value;
+                if(LinkHit(b) || Overlap(bar,b) || Cell.Hits(links[2],point,.02f,b))return "ARM / FIXTURE";
+                if(Overlap(box,b))return "CARTON / FIXTURE";
+            }
+            for(int i=-1;i<=1;i+=2)
+            {
+                Vector3 lip=point+tip.rotation*Vector3.right*(i*.5f*spacing);
+                float lowest=lip.y-.019f*Vector3.Cross(tip.rotation*Vector3.up,Vector3.up).magnitude;
+                if(lowest<box.max.y-.0001f)return "CUP PENETRATION";
+            }
+            return null;
+        }
+
+        // Validate before committing. Sample rail and TCP in lockstep, including manual input.
+        string Move(Pose goal,float rail,bool init=false)
+        {
+            if(!(rail>=-.84f && rail<=.63f && goal.position.x>=2.36f && goal.position.x<=2.65f &&
+                 goal.position.y>=.47f && goal.position.y<=.89f && Mathf.Abs(goal.position.z-rail)<=.16f))
+                return "WORKSPACE";
+            int n=init?1:Math.Max(1,Mathf.CeilToInt(Mathf.Max(Vector3.Distance(tcp.position,goal.position),
+                Mathf.Abs(rail-slide),Quaternion.Angle(tcp.rotation,goal.rotation)*.002f)/.003f));
+            float[] next=null;
+            for(int j=1;j<=n;j++)
+            {
+                float t=(float)j/n,z=Mathf.Lerp(slide,rail,t);
+                var p=new Pose(Vector3.Lerp(tcp.position,goal.position,t),Quaternion.Slerp(tcp.rotation,goal.rotation,t));
+                var local=new Pose(Quaternion.Inverse(Facing)*(p.position+p.rotation*Vector3.up*.026f-
+                    new Vector3(BaseX,BaseY,z)),Quaternion.Inverse(Facing)*p.rotation);
+                string err=Arm.Solve(local,out next);
+                if(err!=null)return err;
+                if(!init)for(int k=0;k<6;k++)
+                    if(Mathf.Abs(next[k]-joints[k])>Arm.Rate*Arm.Dt+.0001f)return "JOINT SPEED";
+                err=Collision(p,z,next);
+                if(err!=null)return err;
+            }
+            joints=next;tcp=goal;slide=rail;
+            return null;
+        }
+
+        public string Guide(Pose desired,float gap)
+        {
+            if(stage!=Stage.Ready || held)return "NOT READY";
+            if(!(gap>=.064f && gap<=.116f) || !(Quaternion.Angle(desired.rotation,Facing)<=25))return "ANGLE / GAP";
+            float old=spacing;spacing=gap;
+            string err=Move(new Pose(Vector3.MoveTowards(tcp.position,desired.position,.006f),
+                Quaternion.RotateTowards(tcp.rotation,desired.rotation,1.5f)),StartZ);
+            if(err!=null)spacing=old;
+            return err;
+        }
+
+        public RailSkill Record(string source)
+        {
+            var delta=tcp.position-Pick;
+            if(stage!=Stage.Ready || Quaternion.Angle(tcp.rotation,Facing)>8)return null;
+            var skill=new RailSkill{version=RailSkill.Version,source=source,carton=part.code,
+                length=part.FeedLength,width=part.FeedWidth,height=part.height,grams=part.grams,
+                u=delta.x*1000/part.FeedLength,v=delta.z*1000/part.FeedWidth,lift=delta.y,spacing=spacing};
+            return skill.Fits(part)?skill:null;
+        }
+
+        public void Begin(RailSkill skill=null)
+        {
+            if(stage!=Stage.Ready)throw new InvalidOperationException("ALREADY STARTED");
+            if(skill!=null)
+            {
+                if(!skill.Fits(part))throw new InvalidOperationException("SKILL MISMATCH");
+                offset=new Vector3(skill.u*part.FeedLength,0,skill.v*part.FeedWidth)*.001f;
+                spacing=skill.spacing;clearance=skill.lift;reused=true;
+            }
+            else spacing=.096f;
+            stage=Stage.Approach;
+        }
+
+        public string Step()
+        {
+            if(ready || stage==Stage.Ready)return "NOT RUNNING";
+            if(stage==Stage.Seal || stage==Stage.Vent)
+            {
+                bool acquire=stage==Stage.Seal;
+                if(Vector3.Distance(tcp.position-offset,acquire?Pick:Place)>.0001f ||
+                    !Seals(part,offset.x,offset.z,spacing) || Quaternion.Angle(tcp.rotation,Facing)>.1f)
+                    return "BAD SEAL";
+                var problem=Collision(tcp,slide,joints);
+                if(problem!=null)return problem;
+                if(++dwell==9){dwell=0;held=acquire;stage++;}
+                return null;
+            }
+            Vector3 up=Vector3.up*clearance;
+            Vector3 end;
+            switch(stage)
+            {
+                case Stage.Approach:end=Pick+offset;break;
+                case Stage.Lift:end=Pick+offset+up;break;
+                case Stage.Transfer:end=Place+offset+up;break;
+                case Stage.Lower:end=Place+offset;break;
+                case Stage.Retreat:end=Place+offset+up;break;
+                default:end=Park;break;
+            }
+            float distance=Vector3.Distance(tcp.position,end);
+            float speed=stage==Stage.Transfer || stage==Stage.Return?.014f:.005f;
+            float f=distance<=speed?1:speed/distance;
+            float z=stage==Stage.Transfer || stage==Stage.Lower || stage==Stage.Retreat ? EndZ : StartZ;
+            var next=new Pose(Vector3.Lerp(tcp.position,end,f),Quaternion.RotateTowards(tcp.rotation,Facing,1.5f));
+            var err=Move(next,Mathf.Lerp(slide,z,f));
+            if(err==null && f==1 && Quaternion.Angle(next.rotation,Facing)<.1f)stage++;
+            return err;
+        }
+
+        public static bool Probe(Item item,RailSkill skill)
+        {
+            if(skill==null || !skill.Fits(item))return false;
+            var trial=new RailFeed(item);
+            trial.Begin(skill);
+            for(int i=0;i<700 && !trial.ready;i++)if(trial.Step()!=null)return false;
+            return trial.ready;
+        }
+    }
+}

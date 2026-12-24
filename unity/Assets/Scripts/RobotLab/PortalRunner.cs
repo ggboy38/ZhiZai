@@ -7,12 +7,12 @@ using UnityEngine.Networking;
 
 namespace ZhiZai.Robotics
 {
-    public sealed class PortalRunner : MonoBehaviour
+    public sealed partial class PortalRunner : MonoBehaviour
     {
         PortalMotion motion;
         PortalView view;
         string photo;
-        bool captured,capturing;
+        bool captured,capturing,railPhoto;
         string url,key,status="CONNECTING",fault;
         bool check,paused,retry,running,complete;
         int verified,total,speed=12;
@@ -20,6 +20,12 @@ namespace ZhiZai.Robotics
         public void Bind(string endpoint,string id,bool automatic)
         {
             check=automatic;
+            if(dock && (id=="practice" || id=="fleet"))
+            {
+                offline=id=="fleet"?"DockFleet":"DockPractice";
+                StartCoroutine(Load());
+                return;
+            }
             var args=Environment.GetCommandLineArgs();
             int pi=Array.IndexOf(args,"-gantry-photo");
             if(!check && pi>=0 && pi+1<args.Length)
@@ -37,6 +43,7 @@ namespace ZhiZai.Robotics
         void Fail(string reason)
         {
             running=false;fault=reason;
+            if(xr && !viewReady)ShowError(reason);
             Debug.LogError("PORTAL_FAILED "+reason);
             if(check || photo!=null)Application.Quit(8);
         }
@@ -44,22 +51,26 @@ namespace ZhiZai.Robotics
         IEnumerator Load()
         {
             PortalOrder order;
-            using(var request=UnityWebRequest.Get(url))
+            string payload;
+            if(offline!=null)payload=Resources.Load<TextAsset>(offline).text;
+            else using(var request=UnityWebRequest.Get(url))
             {
                 request.timeout=45;
                 yield return request.SendWebRequest();
                 if(request.result!=UnityWebRequest.Result.Success){Fail("ORDER UNAVAILABLE");yield break;}
-                try
-                {
-                    order=JsonUtility.FromJson<PortalOrder>(request.downloadHandler.text);
-                    if(order.id!=key || order.count<1 || order.count>500 || order.jobs.Length==0)
+                payload=request.downloadHandler.text;
+            }
+            try
+            {
+                    order=JsonUtility.FromJson<PortalOrder>(payload);
+                    if((offline==null && order.id!=key) || order.count<1 || order.count>500 || order.jobs.Length==0)
                         throw new FormatException("BAD PLAN");
                     total=order.count;
                     if(check)PortalMotion.CheckInterlock(order);
-                    if(!check)view=new PortalView(transform,order);
-                }
-                catch(Exception ex){Fail(ex.Message);yield break;}
+                    if(!check)view=new PortalView(transform,order,dock);
+                    if(dock && !check)PrepareDock(order);
             }
+            catch(Exception ex){Fail(ex.Message);yield break;}
             for(int i=0;i<order.jobs.Length;i++)
             {
                 var j=order.jobs[i];
@@ -67,6 +78,12 @@ namespace ZhiZai.Robotics
                 try
                 {
                     motion=new PortalMotion(order,i);
+                    if(dock)
+                    {
+                        cycle=new DockCycle(motion,skill){waiting=queueTeach,save=SaveSkill};
+                        if(view!=null)view.cycle=cycle;
+                        status+=$"  STOP {j.stop}";
+                    }
                     view?.StartJob(j);
                     if(j.done)
                     {
@@ -77,7 +94,7 @@ namespace ZhiZai.Robotics
                     running=true;
                     if(check)
                     {
-                        while(!motion.docked)motion.Tick();
+                        while(!motion.docked)Advance();
                         running=false;
                     }
                 }
@@ -86,7 +103,7 @@ namespace ZhiZai.Robotics
                 if(fault!=null)yield break;
                 var body=Encoding.UTF8.GetBytes(JsonUtility.ToJson(motion.report));
                 status=j.pallet+"    VERIFYING";
-                for(;;)
+                while(offline==null)
                 {
                     using(var req=new UnityWebRequest(url+"/"+j.pallet,"POST"))
                     {
@@ -103,9 +120,15 @@ namespace ZhiZai.Robotics
                     while(!retry)yield return null;
                 }
                 verified+=j.items.Length;
+                if(dock)
+                {
+                    railCount+=cycle.transfers;reusedCount+=cycle.reuses;
+                    Debug.Log($"DOCK_RESULT rail={railCount} reuse={reusedCount} offline={offline!=null} pallet={j.pallet}");
+                }
                 Debug.Log($"PORTAL_RECEIPT {j.pallet} truck={j.truck} ticks={motion.report.values.Count} boxes={j.items.Length} verified={verified} dx={j.dx} detours={j.detours}");
                 if(photo!=null && (i==5 || i==order.jobs.Length-1))
                 {
+                    view.Frame(2);view.Draw(motion,true);
                     yield return Capture(photo+"-truck.png");
                     Application.Quit(0);yield break;
                 }
@@ -126,35 +149,54 @@ namespace ZhiZai.Robotics
             capturing=false;
         }
 
-        void OnApplicationFocus(bool focus){if(!focus && running && !check && photo==null)paused=true;}
+        void OnApplicationFocus(bool focus)
+        {
+            if(!focus && running && !check && photo==null)
+            {
+                if(xr)Disarm();
+                else paused=true;
+            }
+        }
         void Update()
         {
-            if(check || view==null)return;
-            if(Input.GetKeyDown(KeyCode.P))paused=!paused;
+            if(check)return;
+            if(dock && DockInput())return;
+            if(view==null || fault!=null)return;
+            if(!dock && Input.GetKeyDown(KeyCode.P))paused=!paused;
             try
             {
                 if(running && !paused && !capturing)
                 {
-                    accumulator+=Mathf.Min(.1f,Time.unscaledDeltaTime)*30*speed;
+                    accumulator+=Mathf.Min(.1f,Time.unscaledDeltaTime)*30*(cycle!=null && cycle.Preview?1:speed);
                     while(accumulator>=1 && !motion.docked)
                     {
-                        motion.Tick();accumulator--;
+                        if(cycle!=null && cycle.Preview){Guide();accumulator=0;break;}
+                        Advance();accumulator--;
                     }
                     if(motion.docked){running=false;accumulator=0;}
                 }
                 if(motion!=null)view.Draw(motion,complete);
+                if(dock)DockStatus();
+                if(dock && photo!=null && !railPhoto && cycle.Active && cycle.feed.held && cycle.feed.slide>-.4f)
+                {
+                    railPhoto=true;view.Frame(3);view.Draw(motion,false);
+                    StartCoroutine(Capture(photo+"-rail.png"));
+                }
                 if(photo!=null && !captured && motion!=null && motion.held &&
                     motion.index>=motion.job.items.Length/2 && motion.X<1350)
                 {
-                    captured=true;StartCoroutine(Capture(photo+".png"));
+                    captured=true;
+                    if(dock){view.Frame(0);view.Draw(motion,false);}
+                    StartCoroutine(Capture(photo+".png"));
                 }
             }
-            catch(Exception ex){Fail(ex.Message);view=null;}
+            catch(Exception ex){Fail(ex.Message);if(dock)DockStatus();}
         }
 
         void OnGUI()
         {
-            if(check)return;
+            if(check || xr)return;
+            if(dock)DockGui();
             GUILayout.BeginArea(new Rect(12,12,Screen.width-24,78),GUI.skin.box);
             GUILayout.Label($"   ZHIZAI    /    GANTRY     |     {verified} / {total} VERIFIED     |     {status}    {fault}    {(paused?"PAUSED":"")}");
             if(motion!=null && running)
@@ -166,7 +208,7 @@ namespace ZhiZai.Robotics
             if(status=="CONNECTION LOST" && GUILayout.Button("RETRY"))retry=true;
             if(GUILayout.Button($"SPEED {speed}x",GUILayout.Height(32)))speed=speed==1?4:speed==4?12:speed==12?32:1;
             if(view!=null && GUILayout.Button("CAMERA  /  C",GUILayout.Height(32)))view.Next();
-            if(GUILayout.Button("EXIT",GUILayout.Height(32)))Application.Quit();
+            if(GUILayout.Button("EXIT",GUILayout.Height(32))){if(dock)CloseDock();else Application.Quit();}
             GUILayout.EndHorizontal();GUILayout.EndArea();
         }
     }

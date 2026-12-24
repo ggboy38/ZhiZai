@@ -19,11 +19,15 @@ def main():
     parser.add_argument("player", type=Path)
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--count", type=int, default=100)
+    parser.add_argument("--door-height", type=int)
     parser.add_argument("--gantry", action="store_true")
+    parser.add_argument("--dock", action="store_true", help="R6 handoff and whole-truck loading")
     parser.add_argument(
         "--photo", type=Path, help="Render the gantry and the first six docked pallets"
     )
     args = parser.parse_args()
+    if args.dock:
+        args.gantry = True
     if args.photo and not args.gantry:
         parser.error("--photo needs --gantry")
 
@@ -51,6 +55,8 @@ def main():
                 time.sleep(0.05)
             sample = "gantry-sample" if args.gantry else "sample"
             order = call(f"{sample}?count={args.count}&seed={args.seed}")
+            if args.door_height is not None:
+                order["vehicle"]["door_height"] = args.door_height
             key = call("confirm", order)["id"]
             kind = "gantry" if args.gantry else "bulk"
             endpoint = f"plans/{key}/" + ("gantry" if args.gantry else "queue")
@@ -65,7 +71,7 @@ def main():
                     "-batchmode",
                     "-nographics",
                     "-robot",
-                    "-" + kind,
+                    "-dock" if args.dock else "-" + kind,
                     key,
                     "-" + kind + "-check",
                     "-zhizai-api",
@@ -78,7 +84,7 @@ def main():
                     args.photo.resolve().parent.mkdir(parents=True, exist_ok=True)
                     command = [
                         str(args.player.resolve()),
-                        "-gantry",
+                        "-dock" if args.dock else "-gantry",
                         key,
                         "-gantry-photo",
                         str(args.photo.resolve()),
@@ -105,6 +111,16 @@ def main():
                     startupinfo=startup,
                 )
                 raw = log.read_text(encoding="utf-8", errors="replace")
+                if args.dock and not run and not args.photo:
+                    eligible = sum(
+                        0 < b["grams"] <= 6000
+                        and 160 <= b["length"] <= 550
+                        and 160 <= b["width"] <= 480
+                        and 80 <= b["height"] <= 340
+                        for b in order["boxes"]
+                    )
+                    assert f"DOCK_RESULT rail={eligible} " in raw
+                    print("R6_OK", eligible)
                 if args.photo:
                     assert "PORTAL_RECEIPT T001" in raw and "Exception" not in raw
                     assert call(f"plans/{key}/progress")["done"] == [j["pallet"] for j in jobs[:6]]

@@ -68,6 +68,13 @@ def route(start, goal, walls):
     raise ValueError("载货路径封闭，禁止下发")
 
 
+def deck_limit(o):
+    """Maximum laden pallet height in mm. The clearance applies only to the opening."""
+    vehicle = o.vehicle
+    aperture = min(vehicle.height, vehicle.door_height or vehicle.height)
+    return min(o.pallet.max_height, 1600, aperture - 30)
+
+
 def qualify(o):
     p, v = o.pallet, o.vehicle
     if p.fixture or (p.length, p.width, p.deck) != (1200, 1000, 140):
@@ -90,11 +97,7 @@ def make_job(o, result, index):
     v = o.vehicle
     dx = t["x"] - v.length - 400
     dy = t["y"] + 500 - v.width / 2
-    if (
-        t["grams"] > 925000
-        or t["height"] > 1600
-        or t["height"] + 30 > min(v.height, v.door_height or v.height)
-    ):
+    if t["grams"] > 925000 or t["height"] > deck_limit(o):
         raise ValueError("整托超过移载限高或额定质量")
     if abs(dy) + 520 > min(v.width, v.door_width or v.width) / 2 or dx + 1200 > -400 or t["x"] < 20:
         raise ValueError("整托超出车厢或门框")

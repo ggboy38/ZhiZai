@@ -327,7 +327,12 @@ def timeline(loaded, p):
 def layout(o, priority):
     v, p = o.vehicle, o.pallet
     rows, cols, dx, dy = grid(v, p)
-    height = min(p.max_height, v.height, v.door_height or v.height) - p.deck
+    if o.gantry:
+        from app.packing.gantry import deck_limit
+
+        height = deck_limit(o) - p.deck
+    else:
+        height = min(p.max_height, v.height, v.door_height or v.height) - p.deck
     max_load = min(p.payload, v.capacity - p.tare)
     groups = {}
     missing = []
@@ -339,7 +344,7 @@ def layout(o, priority):
         elif b.grams > max_load:
             why = "单箱超载"
         elif b.height > height:
-            why = "托板加货高超过限高"
+            why = "含托超过可用高度（已预留 30 mm）" if o.gantry else "托板加货高超过限高"
         elif p.fixture and (b.length > p.length or b.width > 220):
             why = "超过双列工位尺寸"
         elif not any(l <= p.length and w <= p.width for l, w, _ in rotations(b)):
