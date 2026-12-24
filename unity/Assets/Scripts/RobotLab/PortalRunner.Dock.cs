@@ -55,7 +55,17 @@ namespace ZhiZai.Robotics
             applicationFocus=true;
             Bind(endpoint,id,smoke);
         }
-        bool applicationFocus;
+        bool applicationFocus, windowFocus=true;
+        string blockedBy;
+        bool TrackingBlocked(string reason)
+        {
+            if(reason!=blockedBy)Debug.Log("DOCK_TRACKING_WAIT "+reason);
+            blockedBy=reason;
+            Disarm();
+            hint=reason;
+            DockStatus();
+            return false;
+        }
         void OnApplicationPause(bool sleep)
         {
             applicationFocus=!sleep;
@@ -188,28 +198,29 @@ namespace ZhiZai.Robotics
             left.TryGetFeatureValue(CommonUsages.secondaryButton,out bool y);
             if(y && !wasY){CloseDock();return true;}wasY=y;
             if(!origin)return false;
-            var right=InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
-            if(!applicationFocus || !PoseOf(InputDevices.GetDeviceAtXRNode(XRNode.Head),out var head) ||
-                !PoseOf(right,out hand) || !right.TryGetFeatureValue(CommonUsages.gripButton,out bool g) ||
-                !right.TryGetFeatureValue(CommonUsages.triggerButton,out bool t) ||
-                !right.TryGetFeatureValue(CommonUsages.primaryButton,out bool a) ||
-                !right.TryGetFeatureValue(CommonUsages.secondaryButton,out bool b))
-            {
-                Disarm();hint="TRACKING LOST";DockStatus();return false;
-            }
+            if(!applicationFocus || !windowFocus)return TrackingBlocked("APP PAUSED");
+            if(!PoseOf(InputDevices.GetDeviceAtXRNode(XRNode.Head),out var head))
+                return TrackingBlocked("HEAD TRACKING LOST");
+            // Keep the headset view live when the right controller sleeps.
             SubsystemManager.GetInstances(inputs);
             bool floor=inputs.Exists(s=>s.running && (s.GetTrackingOriginMode()&TrackingOriginModeFlags.Floor)!=0);
             origin.localPosition=new Vector3(origin.localPosition.x,(station==2?1.5f:0)+(floor?0:1.55f),origin.localPosition.z);
             panel.transform.localPosition=new Vector3(0,floor?1.61f:.06f,1.01f);
             view.Camera.transform.localPosition=head.position;
             view.Camera.transform.localRotation=head.rotation;
+            var right=InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+            if(!PoseOf(right,out hand))return TrackingBlocked("WAKE RIGHT CONTROLLER");
+            if(!right.TryGetFeatureValue(CommonUsages.gripButton,out bool g) ||
+                !right.TryGetFeatureValue(CommonUsages.triggerButton,out bool t) ||
+                !right.TryGetFeatureValue(CommonUsages.primaryButton,out bool a) ||
+                !right.TryGetFeatureValue(CommonUsages.secondaryButton,out bool b))
+                return TrackingBlocked("CHECK RIGHT BUTTONS");
             if(!armed)
             {
-                if(!g && !t && !a && !b)
-                {
-                    armed=true;wasA=wasB=wasT=false;hint="A TO START";
-                    Debug.Log("DOCK_TRACKING_READY head and right grip/trigger/A/B");
-                }
+                if(g || t || a || b)return TrackingBlocked("RELEASE RIGHT BUTTONS");
+                blockedBy=null;
+                armed=true;wasA=wasB=wasT=false;hint="A TO START";
+                Debug.Log("DOCK_TRACKING_READY head and right grip/trigger/A/B");
                 return false;
             }
             left.TryGetFeatureValue(CommonUsages.primaryButton,out bool x);
@@ -219,7 +230,11 @@ namespace ZhiZai.Robotics
             if(a && !wasA && !g)
             {
                 if(status=="CONNECTION LOST")retry=true;
-                else {paused=!paused;clutch.Release();confirm=false;hint="";}
+                else
+                {
+                    paused=!paused;clutch.Release();confirm=false;hint="";
+                    Debug.Log(paused?"DOCK_PAUSE":"DOCK_RUN");
+                }
             }
             if(b && !wasB && !g)Teach();
             grip=g;
@@ -238,6 +253,7 @@ namespace ZhiZai.Robotics
                 var f=cycle.feed;var d=(f.tcp.position-f.Pick)*1000;
                 state=$"{f.part.code}   GAP {f.spacing*1000:F0}   LIFT {d.y:F0}   X {d.x:F0}   Z {d.z:F0} mm";
             }
+            if(blockedBy!=null)return blockedBy;
             if(station==2)return Dispatch();
             return $"{strategy}   {state}   {hint}";
         }

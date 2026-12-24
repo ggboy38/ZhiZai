@@ -52,6 +52,7 @@ public static class ZhiZaiBuild
     [MenuItem("ZhiZai/Build PICO Development APK")]
     public static void Pico()
     {
+        CheckAndroidRuntime();
         var loaderSettings = AssetDatabase.LoadAssetAtPath<ScriptableObject>(
             "Assets/XR/Settings/XRSettingsPerBuildTarget.asset");
         var picoSettings = AssetDatabase.LoadAssetAtPath<ScriptableObject>(
@@ -75,6 +76,40 @@ public static class ZhiZaiBuild
         string output = EditorUserBuildSettings.exportAsGoogleAndroidProject ?
             "dist/PICOGradle" : "dist/PICO/ZhiZai.apk";
         Build(BuildTarget.Android, output, BuildOptions.Development);
+    }
+
+    // Unity can report a successful APK build even when the native player rejects
+    // the editor's serialized data. In particular, f1 and f1c1 are distinct.
+    public static void CheckAndroidRuntime()
+    {
+        const string relative = "PlaybackEngines/AndroidPlayer/Variations/il2cpp/Development/Libs/arm64-v8a/libunity.so";
+        string path = Path.Combine(EditorApplication.applicationContentsPath, relative);
+        if (!File.Exists(path))
+            throw new BuildFailedException("Install Android ARM64 IL2CPP support for " + Application.unityVersion);
+
+        var pattern = new System.Text.RegularExpressions.Regex(
+            @"(?<![0-9])20[0-9]{2}\.[0-9]+\.[0-9]+f[0-9]+(?:c[0-9]+)?(?![0-9a-zA-Z])");
+        var buffer = new byte[65536];
+        string tail = "";
+        using (var stream = File.OpenRead(path))
+        {
+            int count;
+            while ((count = stream.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                string block = tail + System.Text.Encoding.ASCII.GetString(buffer, 0, count);
+                var match = pattern.Match(block);
+                // A match at the block boundary may be missing the final c1 suffix.
+                if (match.Success && (match.Index + match.Length < block.Length || stream.Position == stream.Length))
+                {
+                    if (match.Value != Application.unityVersion)
+                        throw new BuildFailedException($"PICO_RUNTIME_MISMATCH editor={Application.unityVersion} Android={match.Value}. Install the exact matching Android module.");
+                    Debug.Log("PICO_RUNTIME_OK " + match.Value);
+                    return;
+                }
+                tail = block.Substring(Math.Max(0, block.Length - 64));
+            }
+        }
+        throw new BuildFailedException("Cannot verify Android player version in " + path);
     }
 
     private static void Build(BuildTarget target, string output, BuildOptions options)

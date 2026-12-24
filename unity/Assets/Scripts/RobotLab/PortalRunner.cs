@@ -151,6 +151,7 @@ namespace ZhiZai.Robotics
 
         void OnApplicationFocus(bool focus)
         {
+            windowFocus=focus;
             if(!focus && running && !check && photo==null)
             {
                 if(xr)Disarm();
