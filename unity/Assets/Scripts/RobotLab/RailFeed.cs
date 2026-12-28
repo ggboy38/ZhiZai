@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 using UnityEngine;
 using Item = ZhiZai.Robotics.PortalOrder.Item;
 
@@ -21,20 +22,52 @@ namespace ZhiZai.Robotics
             spacing>=.064f && spacing<=.116f && RailFeed.Accepts(a) &&
             RailFeed.Seals(a,u*a.FeedLength*.001f,v*a.FeedWidth*.001f,spacing);
 
-        static string FileName => Path.Combine(Application.persistentDataPath,Version+".json");
-        public static RailSkill Read()
+    }
+
+    [Serializable]
+    public sealed class RailLibrary
+    {
+        public List<RailSkill> items=new List<RailSkill>();
+        static string FileName => Path.Combine(Application.persistentDataPath,RailSkill.Version+"-library.json");
+        public static RailLibrary Read()
         {
-            try
+            if(File.Exists(FileName))
             {
-                var info=new FileInfo(FileName);
-                if(info.Exists && info.Length<2048)return JsonUtility.FromJson<RailSkill>(File.ReadAllText(FileName));
+                var book=JsonUtility.FromJson<RailLibrary>(File.ReadAllText(FileName));
+                if(book?.items==null || book.items.Exists(s=>s==null || s.version!=RailSkill.Version))
+                    throw new InvalidDataException("INVALID R6 LIBRARY");
+                return book;
             }
-            catch(Exception e){Debug.LogWarning(e.Message);}
+            var result=new RailLibrary();
+            var legacy=Path.Combine(Application.persistentDataPath,RailSkill.Version+".json");
+            if(File.Exists(legacy))result.Learn(JsonUtility.FromJson<RailSkill>(File.ReadAllText(legacy)));
+            return result;
+        }
+        public void Learn(RailSkill s)
+        {
+            if(s==null || s.version!=RailSkill.Version)throw new InvalidDataException("INVALID R6 SKILL");
+            items.RemoveAll(old=>old.length==s.length && old.width==s.width &&
+                old.height==s.height && old.grams==s.grams);
+            items.Insert(0,s);
+        }
+        public RailSkill Match(Item a)
+        {
+            // Exact dimensions and load first, then the most recent compatible templates.
+            for(int pass=0;pass<2;pass++)
+                foreach(var s in items)
+                {
+                    bool exact=s.length==a.FeedLength && s.width==a.FeedWidth &&
+                        s.height==a.height && s.grams==a.grams;
+                    if(exact==(pass==0) && RailFeed.Probe(a,s))return s;
+                }
             return null;
         }
         internal void Save()
         {
-            File.WriteAllText(FileName,JsonUtility.ToJson(this,true));
+            var temp=FileName+".tmp";
+            File.WriteAllText(temp,JsonUtility.ToJson(this,true));
+            if(File.Exists(FileName))File.Replace(temp,FileName,null);
+            else File.Move(temp,FileName);
         }
     }
 

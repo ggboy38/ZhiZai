@@ -8,7 +8,8 @@ namespace ZhiZai.Robotics
     public sealed partial class PortalRunner
     {
         DockCycle cycle;
-        RailSkill skill;
+        RailLibrary library;
+        bool review,wasReview;
         Workbench bench;
         bool dock,xr,queueTeach,aligned,armed,grip,confirm,wasA,wasB,wasX,wasY,wasT,wasStick;
         string offline,hint="",strategy="";
@@ -31,7 +32,7 @@ namespace ZhiZai.Robotics
             label.transform.localPosition=Vector3.forward*1.5f;
             label.font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             label.GetComponent<MeshRenderer>().sharedMaterial=label.font.material;
-            label.fontSize=48;label.characterSize=.006f;label.anchor=TextAnchor.MiddleCenter;
+            label.fontSize=48;label.characterSize=.085f;label.anchor=TextAnchor.MiddleCenter;
             label.text=reason+"   /   Y  BACK";
         }
         string Dispatch()
@@ -45,13 +46,14 @@ namespace ZhiZai.Robotics
                             return $"STOP {job.stop}   UNLOAD {stop.unload.Length} PALLETS   {stop.boxes} BOXES LEFT";
             return "";
         }
-        public void OpenDock(Workbench owner,string endpoint,string id)
+        public void OpenDock(Workbench owner,string endpoint,string id,bool deviceCheck=false)
         {
             dock=true;bench=owner;xr=Application.platform==RuntimePlatform.Android;
             var args=Environment.GetCommandLineArgs();
-            bool smoke=Array.IndexOf(args,"-gantry-check")>=0;
+            bool smoke=deviceCheck || Array.IndexOf(args,"-gantry-check")>=0;
             paused=xr;speed=xr?2:6;
-            skill=smoke?null:RailSkill.Read();
+            try {library=smoke && !deviceCheck?new RailLibrary():RailLibrary.Read();}
+            catch(Exception e){Fail(e.Message);return;}
             applicationFocus=true;
             Bind(endpoint,id,smoke);
         }
@@ -136,8 +138,7 @@ namespace ZhiZai.Robotics
         }
         void SaveSkill(RailSkill value)
         {
-            skill=value;
-            try {value.Save();hint="SAVED  "+value.carton;Debug.Log("DOCK_SKILL "+JsonUtility.ToJson(value));}
+            try {library.Save();hint="SAVED  "+value.carton;Debug.Log("DOCK_SKILL "+JsonUtility.ToJson(value));}
             catch(Exception e){hint="SESSION ONLY";Debug.LogWarning(e.Message);}
         }
         void Advance()
@@ -156,6 +157,12 @@ namespace ZhiZai.Robotics
                 Debug.Log("DOCK_TEACH PREVIEW "+cycle.feed.part.code);
             }
         }
+        void ToggleReview()
+        {
+            if(cycle==null || complete || fault!=null || cycle.Preview)return;
+            review=cycle.review=!review;
+            Debug.Log("DOCK_REVIEW "+review);
+        }
         void Teach()
         {
             if(cycle==null || complete || fault!=null)return;
@@ -170,6 +177,7 @@ namespace ZhiZai.Robotics
         }
         void Guide()
         {
+            if(xr && station!=0){confirm=false;clutch.Release();hint="X TO FEED VIEW";return;}
             var f=cycle.feed;
             Pose target=f.tcp;
             if(!aligned)
@@ -238,6 +246,7 @@ namespace ZhiZai.Robotics
                 if(Input.GetKeyDown(KeyCode.Escape)){CloseDock();return true;}
                 if(Input.GetKeyDown(KeyCode.P))paused=!paused;
                 if(Input.GetKeyDown(KeyCode.T))Teach();
+                if(Input.GetKeyDown(KeyCode.R))ToggleReview();
                 if(!paused && cycle!=null && cycle.Preview && Input.GetKeyDown(KeyCode.Return))confirm=true;
                 return false;
             }
@@ -267,17 +276,23 @@ namespace ZhiZai.Robotics
                 missingSince=-1;wasT=t;wasA=a;wasB=b;
                 if(armed && (g || t || a || b))return TrackingBlocked("RELEASE RIGHT BUTTONS");
             }
+            right.TryGetFeatureValue(CommonUsages.primary2DAxisClick,out bool reviewKey);
             if(!armed)
             {
                 if(g || t || a || b)return TrackingBlocked("RELEASE RIGHT BUTTONS");
                 blockedBy=null;
-                armed=true;wasA=wasB=wasT=false;hint="A TO START";
+                armed=true;wasReview=reviewKey;wasA=wasB=wasT=false;hint="A TO START";
                 Debug.Log("DOCK_TRACKING_READY head and right grip/trigger/A/B");
                 return false;
             }
             left.TryGetFeatureValue(CommonUsages.primaryButton,out bool x);
             left.TryGetFeatureValue(CommonUsages.primary2DAxisClick,out bool stick);
-            if(x && !wasX && !g){station=(station+1)%3;PositionStage();}
+            if(reviewKey && !wasReview && !g && !t)ToggleReview();
+            wasReview=reviewKey;
+            if(x && !wasX && !g)
+            {
+                station=(station+1)%3;PositionStage();confirm=false;clutch.Release();
+            }
             if(stick && !wasStick)speed=speed==1?2:speed==2?8:speed==8?24:1;
             if(a && !wasA && !g)
             {
@@ -291,7 +306,7 @@ namespace ZhiZai.Robotics
             if(b && !wasB && !g)Teach();
             grip=g;
             if(!g)clutch.Release();
-            if(t && !wasT && !paused && cycle!=null && cycle.Preview)
+            if(t && !wasT && station==0 && !paused && cycle!=null && cycle.Preview)
             {
                 confirm=true;Debug.Log("DOCK_TRIGGER "+cycle.feed.part.code);
             }
@@ -317,20 +332,25 @@ namespace ZhiZai.Robotics
         {
             if(!panel)return;
             string action,detail=$"{verified}/{total}   {speed}x    X VIEW    Y BACK";
-            string control="A PAUSE    B TEACH NEXT R6";
+            string control=review?"REVIEW ON    A PAUSE":"A PAUSE    B TEACH NEXT R6";
             if(fault!=null){action=fault;control="Y BACK";}
             else if(blockedBy!=null){action=blockedBy;control="RELEASE BUTTONS";}
             else if(status=="CONNECTION LOST"){action=status;control="A RETRY";}
-            else if(complete){action=status;control="Y BACK";}
+            else if(complete)
+            {
+                action=status;
+                control=$"R6 {railCount}    REUSED {reusedCount}";
+            }
             else if(paused)
             {
                 action="PAUSED    /    A RESUME";
                 control=cycle!=null && cycle.Preview?"RELEASE GRIP FIRST":"B TEACH NEXT R6";
+                if(cycle!=null && !cycle.Preview)detail="R STICK   REVIEW "+(review?"ON":"OFF")+"    Y BACK";
             }
             else if(cycle!=null && cycle.Preview)
             {
                 action=hint;
-                control="GRIP ADJUST    B RECENTER";
+                control=station!=0?"X TO FEED VIEW":review && !queueTeach?"NEW FIT    B RECENTER":"GRIP ADJUST    B RECENTER";
                 var f=cycle.feed;
                 detail=$"GAP {f.spacing*1000:F0}    LIFT {(f.tcp.position.y-f.Pick.y)*1000:F0} mm";
             }
@@ -354,7 +374,7 @@ namespace ZhiZai.Robotics
         {
             GUILayout.BeginArea(new Rect(12,95,Screen.width-24,92),GUI.skin.box);
             GUILayout.Label(Description()+$"    R6 {railCount+(complete?0:cycle?.transfers??0)}    REUSE {reusedCount+(complete?0:cycle?.reuses??0)}");
-            GUILayout.Label(Dispatch());
+            GUILayout.Label(Dispatch()+"    R  REVIEW "+(review?"ON":"OFF"));
             GUILayout.Label("T  TEACH NEXT R6    WASD  OFFSET    Q/E  LIFT    [ ]  SPACING    ENTER  TEST    ESC  BACK");
             GUILayout.EndArea();
         }

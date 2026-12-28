@@ -33,7 +33,7 @@ public static class DockCheck
 
     public static void Run()
     {
-        RailSkill skill=null;
+        var baseline=new RailLibrary();
         foreach(string name in new[]{"DockPractice","DockFleet"})
         {
             var order=JsonUtility.FromJson<PortalOrder>(Resources.Load<TextAsset>(name).text);
@@ -51,7 +51,8 @@ public static class DockCheck
                 finally{UnityEngine.Object.DestroyImmediate(root);}
                 var target=new Pose(rig.Pick+Vector3.up*.09f,RailFeed.Facing);
                 for(int i=0;i<90;i++)Require(rig.Guide(target,.11f)==null,"guide");
-                skill=rig.Record("desktop");
+                var skill=rig.Record("desktop");
+                baseline.Learn(skill);
                 Require(skill!=null && RailFeed.Probe(first,skill),"teach");
                 Require(!RailFeed.Seals(first,0,.023f,.1f),"seam");
                 rig.Begin();
@@ -88,19 +89,48 @@ public static class DockCheck
                 try{new PortalMotion(order,0);}catch(InvalidOperationException){stop=true;}
                 Require(stop,"door height");order.vehicle.door_height=height;
             }
+            var book=new RailLibrary();
+            int taught=0,matched=0;
+            for(int i=0;i<order.jobs.Length;i++)
+            {
+                var portal=new PortalMotion(order,i);
+                var review=new DockCycle(portal,book){review=true};
+                review.save=s=>taught++;
+                int ticks=0;
+                while(!portal.docked && ticks++<110000)
+                {
+                    review.Advance();
+                    if(!review.Preview)continue;
+                    var f=review.feed;
+                    Require(book.Match(f.part)==null,"unnecessary review");
+                    var pose=new Pose(f.Pick+Vector3.up*.09f,RailFeed.Facing);
+                    for(int k=0;k<72;k++)Require(f.Guide(pose,.096f)==null,"review alignment");
+                    int before=book.items.Count;
+                    Require(review.Assist("desktop")==null && !review.Preview,"review grasp");
+                    Require(book.items.Count==before,"unverified template");
+                }
+                Require(portal.docked,"review incomplete");
+                matched+=review.reuses;
+            }
+            Require(taught>0 && matched>0 && book.items.Count==taught,"review count");
+            var restored=JsonUtility.FromJson<RailLibrary>(JsonUtility.ToJson(book));
+            foreach(var j in order.jobs)
+                foreach(var item in j.items)
+                    if(RailFeed.Accepts(item))Require(restored.Match(item)!=null,"missing after reload");
+            Debug.Log($"REVIEW_OK {name} taught={taught} matched={matched}");
             int box=0,rail=0,reuse=0,steps=0;
             float deepest=0;
             for(int i=0;i<order.jobs.Length;i++)
             {
                 var portal=new PortalMotion(order,i);
-                var cycle=new DockCycle(portal,skill);
+                var cycle=new DockCycle(portal,baseline);
                 int ticks=0;
                 while(!portal.docked && ticks++<110000)cycle.Advance();
                 Require(portal.docked,"incomplete");
                 box+=portal.index;rail+=cycle.transfers;reuse+=cycle.reuses;
                 deepest=Mathf.Min(deepest,portal.Depth);steps+=portal.report.values.Count;
             }
-            Require(box==order.count && rail>0 && reuse>0 && deepest<-8000,"totals");
+            Require(box==order.count && rail==taught+matched && reuse>0 && deepest<-8000,"totals");
             Debug.Log($"RAIL_OK {name} boxes={box} pallets={order.jobs.Length} R6={rail} reuse={reuse} dx={deepest} portalTicks={steps}");
         }
     }

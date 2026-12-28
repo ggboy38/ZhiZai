@@ -67,6 +67,7 @@ namespace ZhiZai.Robotics
                         throw new FormatException("BAD PLAN");
                     total=order.count;
                     if(check)PortalMotion.CheckInterlock(order);
+                    if(dock && offline==null)Debug.Log($"DOCK_ORDER id={key} count={total} check={check}");
                     if(!check)view=new PortalView(transform,order,dock);
                     if(dock && !check)PrepareDock(order);
             }
@@ -80,7 +81,7 @@ namespace ZhiZai.Robotics
                     motion=new PortalMotion(order,i);
                     if(dock)
                     {
-                        cycle=new DockCycle(motion,skill){waiting=queueTeach,save=SaveSkill};
+                        cycle=new DockCycle(motion,library){waiting=queueTeach,review=review,save=SaveSkill};
                         if(view!=null)view.cycle=cycle;
                         status+=$"  STOP {j.stop}";
                     }
@@ -88,6 +89,7 @@ namespace ZhiZai.Robotics
                     if(j.done)
                     {
                         view?.Restore(j);
+                        if(dock)Debug.Log("DOCK_RESTORE "+j.pallet);
                         verified+=j.items.Length;
                         continue;
                     }

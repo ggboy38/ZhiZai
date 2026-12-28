@@ -118,7 +118,7 @@ public static class ZhiZaiBuild
         Prepare();
         PlayerSettings.productName = "ZhiZai";
         PlayerSettings.companyName = "ZhiZai";
-        PlayerSettings.bundleVersion = "0.9.0";
+        PlayerSettings.bundleVersion = "0.9.1";
         PlayerSettings.defaultScreenWidth = 1366;
         PlayerSettings.defaultScreenHeight = 768;
         PlayerSettings.fullScreenMode = FullScreenMode.Windowed;

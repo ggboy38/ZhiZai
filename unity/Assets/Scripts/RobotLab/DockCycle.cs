@@ -8,15 +8,16 @@ namespace ZhiZai.Robotics
     {
         public readonly PortalMotion portal;
         public RailFeed feed {get;private set;}
-        public RailSkill skill;
+        readonly RailLibrary library;
+        public bool review;
         public int transfers,reuses;
         public bool waiting;
         public Action<RailSkill> save;
         RailSkill pending;
         int supplied=-1;
-        public DockCycle(PortalMotion p,RailSkill skill=null)
+        public DockCycle(PortalMotion p,RailLibrary book=null)
         {
-            portal=p;portal.railZone=true;this.skill=skill;
+            portal=p;portal.railZone=true;library=book??new RailLibrary();
         }
         public bool Home => !portal.held && portal.X==2450 && portal.Y==500 && portal.Z==2140 && portal.Angle==0;
         public bool Active => feed!=null && !feed.ready;
@@ -53,7 +54,9 @@ namespace ZhiZai.Robotics
                 {
                     feed=new RailFeed(a);
                     if(waiting)return;
-                    if(RailFeed.Probe(a,skill)){feed.Begin(skill);reuses++;}
+                    var skill=library.Match(a);
+                    if(skill!=null){feed.Begin(skill);reuses++;}
+                    else if(review)return;
                     else feed.Begin();
                 }
                 else supplied=portal.index;
@@ -67,7 +70,11 @@ namespace ZhiZai.Robotics
                 if(feed.ready)
                 {
                     transfers++;supplied=portal.index;
-                    if(pending!=null){skill=pending;pending=null;save?.Invoke(skill);}
+                    if(pending!=null)
+                    {
+                        var skill=pending;pending=null;
+                        library.Learn(skill);save?.Invoke(skill);
+                    }
                 }
             }
             else

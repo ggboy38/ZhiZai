@@ -43,6 +43,22 @@ namespace ZhiZai
             if (Array.IndexOf(args, "-robot-smoke") >= 0) smoke = true;
             var config = Resources.Load<TextAsset>("ServiceEndpoint");
             if (config && Array.IndexOf(args, "-zhizai-api") < 0) server = config.text.Trim();
+#if UNITY_ANDROID && DEVELOPMENT_BUILD && !UNITY_EDITOR
+            // One-shot USB regression fixture. Never treat a downloaded customer link as a test.
+            var testFile=Path.Combine(Application.persistentDataPath,"zhizai-dock-check.json");
+            if(File.Exists(testFile))
+            {
+                var job=JsonUtility.FromJson<LinkSettings>(File.ReadAllText(testFile));
+                File.Delete(testFile);
+                if(job?.mode!="dock-check" || !Uri.TryCreate(job.url,UriKind.Absolute,out var host) ||
+                    host.Scheme!="http" || host.Host!="127.0.0.1" || host.UserInfo!="" ||
+                    string.IsNullOrEmpty(job.id) || !Regex.IsMatch(job.id,"^[0-9a-f]{64}$"))
+                    throw new InvalidDataException("Invalid USB test job");
+                gameObject.SetActive(false);
+                new GameObject("Dock check").AddComponent<Robotics.PortalRunner>().OpenDock(this,job.url,job.id,true);
+                return;
+            }
+#endif
             if (Application.platform == RuntimePlatform.Android) ReadHeadsetLink();
             var dock=Argument(args,"-dock","");
             if(Application.platform==RuntimePlatform.Android && (dockLink || planId.Length==0))
@@ -99,6 +115,7 @@ namespace ZhiZai
             panel = Label("", new Vector3(-1.22f, 2.09f, 3.57f), .074f, ink, transform);
             DockButton("R6 TEACH",-.81f,()=>OpenDock("practice"));
             DockButton("FLEET 500",0,()=>OpenDock("fleet"));
+            if(Application.platform==RuntimePlatform.Android)DockButton("WEB DOCK",.81f,ReloadDock);
             AddButton("PREV", 0, () => Move(-1));
             AddButton("NEXT", 1, () => Move(1));
             AddButton("NEXT STOP", 2, GoToStop);
@@ -317,10 +334,20 @@ namespace ZhiZai
             }
         }
 
+        private void ReloadDock()
+        {
+            dockLink=false;
+            ReadHeadsetLink();
+            if(dockLink){OpenDock(planId);return;}
+            status="LOAD A WEB DOCK LINK FIRST";
+            Seek(replay.Step);
+        }
+
         private void ReloadPlan()
         {
             if (loading) return;
             if (Application.platform == RuntimePlatform.Android) ReadHeadsetLink();
+            if(dockLink){OpenDock(planId);return;}
             StartCoroutine(Fetch());
         }
 

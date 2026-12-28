@@ -14,9 +14,60 @@ from urllib.request import Request, urlopen
 import uvicorn
 
 
+def pico_check(serial, host, key, folder, log):
+    """Run the development APK against only this test's private loopback server."""
+    def adb(*args):
+        return subprocess.check_output(
+            ["adb", "-s", serial, *args], timeout=25, encoding="utf8", errors="replace"
+        ).strip()
+
+    package = "com.zhizai.rehearsal"
+    port = "tcp:" + host.rsplit(":", 1)[1]
+    path = f"/sdcard/Android/data/{package}/files/zhizai-dock-check.json"
+    config = Path(folder, "job.json")
+    config.write_text(json.dumps({"mode": "dock-check", "url": host, "id": key}), encoding="utf8")
+    if not adb("shell", "pm", "path", package):
+        raise RuntimeError("Install the ZhiZai development APK first")
+    adb("reverse", "--no-rebind", port, port)
+    activity = package + "/com.unity3d.player.UnityPlayerActivity"
+    try:
+        adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+        adb("push", str(config), path)
+        adb("shell", "am", "start", "-S", "-n", activity)
+        deadline = time.monotonic() + 120
+        pid = ""
+        while time.monotonic() < deadline:
+            time.sleep(1)
+            if "mWakefulness=Asleep" in adb("shell", "dumpsys", "power"):
+                adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+            if not pid:
+                pid = adb("shell", f"pidof {package} || true")
+                if not pid:
+                    screens = adb("shell", "dumpsys activity activities | grep mResumedActivity || true")
+                    if "HandDialogActivity" in screens:
+                        continue
+                    if "com.pvr.vrshell" in screens or "com.pvr.tobhome" in screens:
+                        adb("shell", "am", "start", "-n", activity)
+                    continue
+            raw = adb("logcat", "-d", "-t", "20000", "--pid=" + pid, "-s", "Unity")
+            log.write_text(raw, encoding="utf8")
+            if "PORTAL_FAILED" in raw or ("E Unity" in raw and "Exception" in raw):
+                raise RuntimeError(raw[-1200:])
+            if "PORTAL_END" in raw:
+                if f"DOCK_ORDER id={key} " not in raw or "check=True" not in raw:
+                    raise RuntimeError("Wrong order or test mode")
+                return
+        raise TimeoutError(f"Check the headset prompt and {log}")
+    finally:
+        adb("reverse", "--remove", port)
+        if adb("shell", f"cat {path} 2>/dev/null || true") == config.read_text(encoding="utf8"):
+            adb("shell", "rm", path)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("player", type=Path)
+    parser.add_argument("player", type=Path, nargs="?")
+    parser.add_argument("--pico", metavar="SERIAL", help="Run dock regression on this idle headset")
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--count", type=int, default=100)
     parser.add_argument("--door-height", type=int)
@@ -26,6 +77,12 @@ def main():
         "--photo", type=Path, help="Render the gantry and the first six docked pallets"
     )
     args = parser.parse_args()
+    if bool(args.player) == bool(args.pico):
+        parser.error("Choose a player executable or --pico SERIAL")
+    if args.pico:
+        if args.photo:
+            parser.error("--photo requires a desktop player")
+        args.dock = True
     if args.dock:
         args.gantry = True
     if args.photo and not args.gantry:
@@ -66,50 +123,54 @@ def main():
             for run in range(2):
                 log = Path("local-data", f"{kind}-{args.count}-{args.seed}-{run}.log").resolve()
                 log.parent.mkdir(exist_ok=True)
-                command = [
-                    str(args.player.resolve()),
-                    "-batchmode",
-                    "-nographics",
-                    "-robot",
-                    "-dock" if args.dock else "-" + kind,
-                    key,
-                    "-" + kind + "-check",
-                    "-zhizai-api",
-                    host,
-                    "-logFile",
-                    str(log),
-                ]
-                if args.photo:
-                    log = args.photo.resolve().with_suffix(".log")
-                    args.photo.resolve().parent.mkdir(parents=True, exist_ok=True)
+                if args.pico:
+                    log = log.with_name("pico-" + log.name)
+                    pico_check(args.pico, host, key, tmp, log)
+                else:
                     command = [
                         str(args.player.resolve()),
-                        "-dock" if args.dock else "-gantry",
+                        "-batchmode",
+                        "-nographics",
+                        "-robot",
+                        "-dock" if args.dock else "-" + kind,
                         key,
-                        "-gantry-photo",
-                        str(args.photo.resolve()),
+                        "-" + kind + "-check",
                         "-zhizai-api",
                         host,
-                        "-screen-fullscreen",
-                        "0",
-                        "-screen-width",
-                        "1366",
-                        "-screen-height",
-                        "768",
                         "-logFile",
                         str(log),
                     ]
-                startup = None
-                if os.name == "nt":
-                    startup = subprocess.STARTUPINFO()
-                    startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-                started = time.time()
-                subprocess.run(
-                    command,
-                    check=True,
-                    timeout=70 if args.photo else max(180, args.count * 2),
-                    startupinfo=startup,
-                )
+                    if args.photo:
+                        log = args.photo.resolve().with_suffix(".log")
+                        args.photo.resolve().parent.mkdir(parents=True, exist_ok=True)
+                        command = [
+                            str(args.player.resolve()),
+                            "-dock" if args.dock else "-gantry",
+                            key,
+                            "-gantry-photo",
+                            str(args.photo.resolve()),
+                            "-zhizai-api",
+                            host,
+                            "-screen-fullscreen",
+                            "0",
+                            "-screen-width",
+                            "1366",
+                            "-screen-height",
+                            "768",
+                            "-logFile",
+                            str(log),
+                        ]
+                    startup = None
+                    if os.name == "nt":
+                        startup = subprocess.STARTUPINFO()
+                        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                    started = time.time()
+                    subprocess.run(
+                        command,
+                        check=True,
+                        timeout=70 if args.photo else max(180, args.count * 2),
+                        startupinfo=startup,
+                    )
                 raw = log.read_text(encoding="utf-8", errors="replace")
                 if args.dock and not run and not args.photo:
                     eligible = sum(
@@ -132,6 +193,10 @@ def main():
                 if args.gantry:
                     status = call(f"plans/{key}/progress")
                     assert status["verified"] == args.count and not status["pending"]
+                    if args.pico:
+                        assert raw.count("DOCK_RESTORE ") == (len(jobs) if run else 0)
+                        assert status["done"] == [j["pallet"] for j in jobs]
+                        print("PICO_OK", run, key, status["verified"], len(status["done"]))
                     assert f"PORTAL_END {args.count}/{args.count}" in raw
                     assert raw.count("PORTAL_RECEIPT") == (len(jobs) if run == 0 else 0)
                     assert "PORTAL_INTERLOCK_OK" in raw and "PORTAL_FAILED" not in raw
