@@ -81,7 +81,7 @@ namespace ZhiZai.Robotics
                     motion=new PortalMotion(order,i);
                     if(dock)
                     {
-                        cycle=new DockCycle(motion,library){waiting=queueTeach,review=review,save=SaveSkill};
+                        cycle=new DockCycle(motion,library){waiting=queueTeach,review=review,save=SaveSkill,gateQueued=gateNext,nextCase=sample};
                         if(view!=null)view.cycle=cycle;
                         status+=$"  STOP {j.stop}";
                     }
@@ -173,13 +173,18 @@ namespace ZhiZai.Robotics
                     accumulator+=Mathf.Min(.1f,Time.unscaledDeltaTime)*30*(cycle!=null && cycle.Preview?1:speed);
                     while(accumulator>=1 && !motion.docked)
                     {
+                        if(cycle!=null && cycle.RouteHold){accumulator=0;break;}
                         if(cycle!=null && cycle.Preview){Guide();accumulator=0;break;}
                         Advance();accumulator--;
                     }
                     if(motion.docked){running=false;accumulator=0;}
                 }
                 if(motion!=null)view.Draw(motion,complete);
-                if(dock)DockStatus();
+                if(dock)
+                {
+                    if(cycle!=null && cycle.RouteHold)view.PreviewRoute(routeHeight,routeSide,routeReason==null);
+                    DockStatus();
+                }
                 if(dock && photo!=null && !railPhoto && cycle.Active && cycle.feed.held && cycle.feed.slide>-.4f)
                 {
                     railPhoto=true;view.Frame(3);view.Draw(motion,false);
@@ -199,7 +204,7 @@ namespace ZhiZai.Robotics
         void OnGUI()
         {
             if(check || xr)return;
-            if(dock)DockGui();
+            if(dock && cycle!=null && view!=null){ChineseGui();return;}
             GUILayout.BeginArea(new Rect(12,12,Screen.width-24,78),GUI.skin.box);
             GUILayout.Label($"   ZHIZAI    /    GANTRY     |     {verified} / {total} VERIFIED     |     {status}    {fault}    {(paused?"PAUSED":"")}");
             if(motion!=null && running)

@@ -4,11 +4,23 @@ using UnityEngine;
 namespace ZhiZai.Robotics
 {
     // Physical displays follow the joint state. Completed trays remain in the vehicle.
-    public sealed class PortalView
+    public sealed partial class PortalView
     {
         readonly Transform root,bridge,slider,rod,pad;
         readonly Camera cam;
         readonly DockModel rail;
+        readonly Transform gate,aimSpot;
+        readonly LineRenderer path;
+        public void PreviewRoute(float height,float side,bool valid)
+        {
+            var f=cycle.feed;
+            path.enabled=true;
+            path.startColor=path.endColor=valid?Color.green:Color.red;
+            path.SetPosition(0,f.tcp.position);
+            path.SetPosition(1,f.Waypoint(false,height,side));
+            path.SetPosition(2,f.Waypoint(true,height,side));
+            path.SetPosition(3,f.Place+Vector3.up*f.clearance);
+        }
         public Camera Camera => cam;
         public DockCycle cycle;
         public bool headset;
@@ -44,7 +56,7 @@ namespace ZhiZai.Robotics
         }
         public PortalView(Transform parent,PortalOrder order,bool dock=false)
         {
-            root=parent;
+            root=parent;this.order=order;
             if(dock)mode=3;
             cam=Group(root,"Dock camera",Vector3.zero).gameObject.AddComponent<Camera>();
             cam.clearFlags=CameraClearFlags.SolidColor;cam.backgroundColor=new Color(.035f,.07f,.107f);
@@ -163,7 +175,15 @@ namespace ZhiZai.Robotics
             }
             if(dock)
             {
+                IndustrialModel.Depot(root);
                 rail=new DockModel(root,v);
+                gate=Part(root,"Retractable barrier",RailFeed.RaisedGate.center,RailFeed.RaisedGate.size,"E73A24");
+                gate.gameObject.SetActive(false);
+                aimSpot=Part(root,"Recommended grip",Vector3.zero,new Vector3(.032f,.003f,.032f),Mint,true);
+                aimSpot.gameObject.SetActive(false);
+                path=Group(root,"Proposed path",Vector3.zero).gameObject.AddComponent<LineRenderer>();
+                path.sharedMaterial=Resources.Load<Material>("Pointer");
+                path.startWidth=path.endWidth=.012f;path.positionCount=4;path.enabled=false;
                 Part(root,"Feed station",new Vector3(2.51f,.16f,-.72f),new Vector3(.72f,.43f,.7f),Blue);
                 for(int i=0;i<10;i++)Part(root,"Feed roller",new Vector3(2.195f+i*.07f,.3875f,-.72f),
                     new Vector3(.061f,.025f,.68f),Metal);
@@ -258,6 +278,20 @@ namespace ZhiZai.Robotics
                     }
                 }
             }
+            if(gate)
+            {
+                gate.gameObject.SetActive(cycle!=null && cycle.GateRaised);
+                if(cycle==null || !cycle.RouteHold)path.enabled=false;
+                bool teach=cycle!=null && cycle.Preview;
+                aimSpot.gameObject.SetActive(teach);
+                if(teach)
+                {
+                    var f=cycle.feed;
+                    float aim=f.part.training==CartonCase.Weighted?f.part.FeedLength*.000054f:0;
+                    aimSpot.position=f.Pick+new Vector3(aim,.004f,0);
+                    aimSpot.GetComponent<Renderer>().sharedMaterial=f.AssistedTarget(out _,out _)?materials[Mint]:materials["E73A24"];
+                }
+            }
             if(cycle!=null && cycle.feed!=null)
             {
                 rail.Draw(cycle.feed);
@@ -266,7 +300,9 @@ namespace ZhiZai.Robotics
             if(cycle!=null && m.index<boxes.Count && !cycle.Active && !m.held &&
                 RailFeed.Accepts(m.job.items[m.index]) && cycle.feed?.part!=m.job.items[m.index])
                 boxes[m.index].gameObject.SetActive(false);
+            if(inspection!=0){PoseReview();return;}
             if(headset)return;
+            cam.fieldOfView=39;
             if(Input.GetKeyDown(KeyCode.C))Next();
             if(Input.GetMouseButton(1))
             {

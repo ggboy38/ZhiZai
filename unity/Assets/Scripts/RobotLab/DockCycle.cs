@@ -10,8 +10,22 @@ namespace ZhiZai.Robotics
         public RailFeed feed {get;private set;}
         readonly RailLibrary library;
         public bool review;
+        public CartonCase nextCase;
         public int transfers,reuses;
-        public bool waiting;
+        public bool waiting,gateQueued;
+        public bool RouteHold {get;private set;}
+        public bool GateRaised => Active && feed.obstruction.HasValue;
+        public string ResumeRoute(float height,float shift,string source)
+        {
+            if(!RouteHold)return "NOT HOLDING";
+            string reason=feed.ValidateRoute(height,shift);
+            if(reason!=null)return reason;
+            pending=feed.AuthorRoute(height,shift,source);
+            if(pending==null)return "INVALID TEMPLATE";
+            RouteHold=false;
+            return null;
+        }
+
         public Action<RailSkill> save;
         RailSkill pending;
         int supplied=-1;
@@ -52,6 +66,11 @@ namespace ZhiZai.Robotics
                 var a=portal.job.items[portal.index];
                 if(RailFeed.Accepts(a))
                 {
+                    if(nextCase!=CartonCase.Normal)
+                    {
+                        a=a.Sample(nextCase);nextCase=CartonCase.Normal;
+                        waiting=true;
+                    }
                     feed=new RailFeed(a);
                     if(waiting)return;
                     var skill=library.Match(a);
@@ -64,7 +83,19 @@ namespace ZhiZai.Robotics
             if(Active)
             {
                 if(!Home)throw new InvalidOperationException("HANDOFF INTERLOCK");
-                if(Preview)return;
+                if(Preview || RouteHold)return;
+                if(gateQueued && feed.StartOfTransfer &&
+                    !feed.obstruction.HasValue)
+                {
+                    gateQueued=false;
+                    feed.obstruction=RailFeed.RaisedGate;
+                    if(feed.ValidateRoute(feed.crossHeight,feed.side)!=null)
+                    {
+                        RouteHold=true;
+                        Debug.Log("DOCK_BLOCKED "+feed.part.code);
+                        return;
+                    }
+                }
                 var error=feed.Step();
                 if(error!=null)throw new InvalidOperationException(feed.part.code+" "+error);
                 if(feed.ready)

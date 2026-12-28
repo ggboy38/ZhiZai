@@ -16,18 +16,25 @@ namespace ZhiZai.Robotics
 
         public static void Load()
         {
-            if (finish && mesh.Count==10) return;
+            if (finish && mesh.Count>=10) return;
             var source = Resources.Load<TextAsset>("Industrial");
             var shader = Resources.Load<Shader>("CellFinish");
             if (!source || !shader || (!shader.isSupported && SystemInfo.graphicsDeviceType!=GraphicsDeviceType.Null))
                 throw new InvalidOperationException("Industrial model or surface shader unavailable.");
-            var parts = new Dictionary<string, Mesh>();
+            Read(source,10);
+            foreach(var key in new[]{"Room","Cell","Barrier","Carton","J1","J2","J3","J4","J5","J6"})
+                if(!mesh.ContainsKey(key))throw new InvalidDataException("Missing mesh "+key);
+            finish=new Material(shader);
+            Debug.Log("INDUSTRIAL_READY: 10 component meshes");
+        }
+        static void Read(TextAsset source,int count)
+        {
             using (var stream = new MemoryStream(source.bytes, false))
             using (var reader = new BinaryReader(stream, Encoding.ASCII))
             {
-                if (reader.ReadUInt32()!=0x314D5A5A || reader.ReadInt32()!=10)
+                if (reader.ReadUInt32()!=0x314D5A5A || reader.ReadInt32()!=count)
                     throw new InvalidDataException("Unknown workstation model");
-                for (int part=0;part<10;part++)
+                for (int part=0;part<count;part++)
                 {
                     string name = reader.ReadString();
                     int n=reader.ReadInt32(), indices=reader.ReadInt32();
@@ -54,14 +61,17 @@ namespace ZhiZai.Robotics
                         triangles=triangles};
                     model.RecalculateBounds();
                     model.UploadMeshData(true);
-                    parts.Add(name,model);
+                    mesh[name]=model;
                 }
                 if(stream.Position!=stream.Length) throw new InvalidDataException("Trailing mesh data");
             }
-            foreach(var key in new[]{"Room","Cell","Barrier","Carton","J1","J2","J3","J4","J5","J6"})
-                mesh[key]=parts[key];
-            finish=new Material(shader);
-            Debug.Log("INDUSTRIAL_READY: 10 component meshes");
+        }
+        public static void Depot(Transform root)
+        {
+            Load();
+            if(!mesh.ContainsKey("Bays"))Read(Resources.Load<TextAsset>("Depot"),3);
+            foreach(string part in new[]{"Hall","Racks","Bays"})
+                Bind(part,root).GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
         }
 
         public static Transform Bind(string key, Transform parent)

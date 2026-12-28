@@ -12,7 +12,7 @@ namespace ZhiZai.Robotics
         bool review,wasReview;
         Workbench bench;
         bool dock,xr,queueTeach,aligned,armed,grip,confirm,wasA,wasB,wasX,wasY,wasT,wasStick;
-        string offline,hint="",strategy="";
+        string offline,hint="";
         int railCount,reusedCount,station;
         TextMesh panel;
         Transform origin;
@@ -21,7 +21,6 @@ namespace ZhiZai.Robotics
         Pose hand;
         float adjust;
         float truckDepth;
-        PortalOrder.Route[] routes;
         bool viewReady => panel!=null;
         void ShowError(string reason)
         {
@@ -34,17 +33,6 @@ namespace ZhiZai.Robotics
             label.GetComponent<MeshRenderer>().sharedMaterial=label.font.material;
             label.fontSize=48;label.characterSize=.085f;label.anchor=TextAnchor.MiddleCenter;
             label.text=reason+"   /   Y  BACK";
-        }
-        string Dispatch()
-        {
-            if(routes==null || motion==null)return "";
-            var job=motion.job;
-            foreach(var row in routes)
-                if(row.truck==job.truck && row.steps!=null)
-                    foreach(var stop in row.steps)
-                        if(stop.stop==job.stop)
-                            return $"STOP {job.stop}   UNLOAD {stop.unload.Length} PALLETS   {stop.boxes} BOXES LEFT";
-            return "";
         }
         public void OpenDock(Workbench owner,string endpoint,string id,bool deviceCheck=false)
         {
@@ -68,7 +56,7 @@ namespace ZhiZai.Robotics
         bool MissingHand()
         {
             // Freeze immediately. A transient invalid sample cannot move or confirm the robot.
-            clutch.Release();confirm=false;accumulator=0;
+            clutch.Release();confirm=false;accumulator=0;ResetConsole();
             if(missingSince<0)missingSince=Time.unscaledTime;
             if(Time.unscaledTime-missingSince>.2f || !armed)
                 return TrackingBlocked("WAKE RIGHT CONTROLLER");
@@ -92,14 +80,14 @@ namespace ZhiZai.Robotics
         void Disarm()
         {
             paused=true;armed=grip=confirm=false;accumulator=0;adjust=0;
+            ResetConsole();
             clutch.Release();
         }
         void PrepareDock(PortalOrder order)
         {
             Debug.Log($"DOCK_READY xr={xr} head={InputDevices.GetDeviceAtXRNode(XRNode.Head).name} count={order.count} strategy={order.strategy}");
-            strategy=order.strategy=="底面优先"?"FOOTPRINT":order.strategy=="重件优先"?"MASS":order.strategy=="承载优先"?"SUPPORT":"WEB";
-            routes=order.routes;
             truckDepth=order.vehicle.length*.001f;
+            SetupConsole();
             if(!xr)return;
             view.headset=true;
             origin=new GameObject("XR stage").transform;
@@ -107,24 +95,25 @@ namespace ZhiZai.Robotics
             view.Camera.transform.SetParent(origin,false);
             var text=new GameObject("Dock instructions");
             panel=text.AddComponent<TextMesh>();
-            panel.font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            panel.font=chinese;
             panel.GetComponent<MeshRenderer>().sharedMaterial=panel.font.material;
             panel.fontSize=56;panel.characterSize=.072f;
             panel.anchor=TextAnchor.MiddleCenter;panel.alignment=TextAlignment.Center;
-            panel.color=Color.white;
+            panel.color=new Color(.055f,.14f,.27f);
             var back=GameObject.CreatePrimitive(PrimitiveType.Cube);
             back.name="Status board";back.GetComponent<Collider>().enabled=false;
             back.transform.SetParent(panel.transform,false);
             back.transform.localScale=new Vector3(8.5f,1.83f,.03f);
             back.transform.localPosition=Vector3.forward*.06f;
-            back.GetComponent<Renderer>().material.color=new Color(.015f,.05f,.09f);
+            back.GetComponent<Renderer>().material=whitePanel;
             PositionStage();
             DockStatus();
         }
         void PositionStage()
         {
             // Change observation point only by explicit command. No automatic camera rides.
-            origin.position=station==0?new Vector3(2.40f,0,-1.94f):
+            origin.position=station==3?PortalView.Table+new Vector3(0,-1.02f,-1.17f):
+                station==4?PortalView.TruckEye:station==0?new Vector3(2.40f,0,-1.94f):
                 station==1?new Vector3(.8f,0,-2.4f):new Vector3(-truckDepth*.5f-.4f,1.5f,-truckDepth*.78f);
             panel.transform.SetParent(origin,false);
             panel.transform.localPosition=new Vector3(0,1.73f,1.01f);
@@ -145,10 +134,18 @@ namespace ZhiZai.Robotics
         {
             if(!dock){motion.Tick();return;}
             bool held=cycle.Active && cycle.feed.held;
+            bool wasHeld=cycle.RouteHold;
             cycle.Advance();
+            gateNext=cycle.gateQueued;sample=cycle.nextCase;
+            if(!wasHeld && cycle.RouteHold)
+            {
+                routeHeight=cycle.feed.clearance;routeSide=0;
+                routeReason=cycle.feed.ValidateRoute(routeHeight,routeSide);
+                clutch.Release();confirm=false;routeDrag=false;Pulse(.65f);
+            }
             if(cycle.Active && !held && cycle.feed.held)
             {
-                hint="SEALED / LIFT";
+                hint="SEALED / LIFT";Pulse(.35f);
                 Debug.Log("DOCK_SEALED "+cycle.feed.part.code);
             }
             if(cycle.Preview)
@@ -165,7 +162,7 @@ namespace ZhiZai.Robotics
         }
         void Teach()
         {
-            if(cycle==null || complete || fault!=null)return;
+            if(cycle==null || complete || fault!=null || cycle.RouteHold)return;
             if(cycle.Preview)
             {
                 aligned=confirm=false;clutch.Release();noticeUntil=0;hint="RECENTER";
@@ -182,7 +179,9 @@ namespace ZhiZai.Robotics
             Pose target=f.tcp;
             if(!aligned)
             {
-                target=new Pose(f.Pick+Vector3.up*.09f,RailFeed.Facing);
+                var home=f.Pick+Vector3.up*.09f;
+                if(f.part.training==CartonCase.Offset)home.x-=.036f;
+                target=new Pose(home,RailFeed.Facing);
                 if(Vector3.Distance(target.position,f.tcp.position)<.0001f && Quaternion.Angle(target.rotation,f.tcp.rotation)<.1f)
                 {aligned=true;clutch.Release();}
             }
@@ -244,6 +243,8 @@ namespace ZhiZai.Robotics
             if(!xr)
             {
                 if(Input.GetKeyDown(KeyCode.Escape)){CloseDock();return true;}
+                if(view==null || cycle==null)return false;
+                if(DesktopConsole())return false;
                 if(Input.GetKeyDown(KeyCode.P))paused=!paused;
                 if(Input.GetKeyDown(KeyCode.T))Teach();
                 if(Input.GetKeyDown(KeyCode.R))ToggleReview();
@@ -287,11 +288,16 @@ namespace ZhiZai.Robotics
             }
             left.TryGetFeatureValue(CommonUsages.primaryButton,out bool x);
             left.TryGetFeatureValue(CommonUsages.primary2DAxisClick,out bool stick);
+            if(ConsoleInput(left,right,g,t,a,b,x))
+            {
+                wasReview=reviewKey;wasA=a;wasB=b;wasX=x;wasT=t;wasStick=stick;
+                return false;
+            }
             if(reviewKey && !wasReview && !g && !t)ToggleReview();
             wasReview=reviewKey;
             if(x && !wasX && !g)
             {
-                station=(station+1)%3;PositionStage();confirm=false;clutch.Release();
+                Go((station+1)%3);
             }
             if(stick && !wasStick)speed=speed==1?2:speed==2?8:speed==8?24:1;
             if(a && !wasA && !g)
@@ -315,68 +321,17 @@ namespace ZhiZai.Robotics
             wasA=a;wasB=b;wasX=x;wasT=t;wasStick=stick;
             return false;
         }
-        string Description()
-        {
-            string state=cycle!=null && cycle.Active?"R6 "+cycle.feed.stage.ToString():motion?.phase;
-            if(cycle!=null && cycle.Preview)
-            {
-                var f=cycle.feed;var d=(f.tcp.position-f.Pick)*1000;
-                state=$"{f.part.code}   GAP {f.spacing*1000:F0}   LIFT {d.y:F0}   X {d.x:F0}   Z {d.z:F0} mm";
-            }
-            if(blockedBy!=null)return blockedBy;
-            if(paused && xr)return "A RESUME   /   B TEACH NEXT R6";
-            if(station==2 && cycle!=null && !cycle.Preview)return Dispatch();
-            return $"{strategy}   {state}   {hint}";
-        }
         void DockStatus()
         {
+            if(board && motion!=null)UpdateBoard();
             if(!panel)return;
-            string action,detail=$"{verified}/{total}   {speed}x    X VIEW    Y BACK";
-            string control=review?"REVIEW ON    A PAUSE":"A PAUSE    B TEACH NEXT R6";
-            if(fault!=null){action=fault;control="Y BACK";}
-            else if(blockedBy!=null){action=blockedBy;control="RELEASE BUTTONS";}
-            else if(status=="CONNECTION LOST"){action=status;control="A RETRY";}
-            else if(complete)
-            {
-                action=status;
-                control=$"R6 {railCount}    REUSED {reusedCount}";
-            }
-            else if(paused)
-            {
-                action="PAUSED    /    A RESUME";
-                control=cycle!=null && cycle.Preview?"RELEASE GRIP FIRST":"B TEACH NEXT R6";
-                if(cycle!=null && !cycle.Preview)detail="R STICK   REVIEW "+(review?"ON":"OFF")+"    Y BACK";
-            }
-            else if(cycle!=null && cycle.Preview)
-            {
-                action=hint;
-                control=station!=0?"X TO FEED VIEW":review && !queueTeach?"NEW FIT    B RECENTER":"GRIP ADJUST    B RECENTER";
-                var f=cycle.feed;
-                detail=$"GAP {f.spacing*1000:F0}    LIFT {(f.tcp.position.y-f.Pick.y)*1000:F0} mm";
-            }
-            else if(station==2 && motion!=null && cycle!=null)
-            {
-                action=$"TRUCK {motion.job.truck}    STOP {motion.job.stop}";
-                control=Dispatch().Replace(" PALLETS","").Replace(" BOXES LEFT"," LEFT");
-            }
-            else if(cycle!=null && cycle.Active)
-                action="R6    "+cycle.feed.stage.ToString().ToUpperInvariant();
-            else action=queueTeach?"WAITING FOR R6":motion?.phase??status;
-            string content=action+"\n"+control+"\n"+detail;
+            string content=PanelText();
             if(panel.text==content)return;
             panel.text=content;
             // Layout in mesh space so that the XR stage scale cannot shrink the labels twice.
             panel.characterSize=.08f;
             var size=panel.GetComponent<MeshRenderer>().localBounds.size;
             panel.characterSize*=Mathf.Min(1f,Mathf.Min(8f/Mathf.Max(.01f,size.x),1.65f/Mathf.Max(.01f,size.y)));
-        }
-        void DockGui()
-        {
-            GUILayout.BeginArea(new Rect(12,95,Screen.width-24,92),GUI.skin.box);
-            GUILayout.Label(Description()+$"    R6 {railCount+(complete?0:cycle?.transfers??0)}    REUSE {reusedCount+(complete?0:cycle?.reuses??0)}");
-            GUILayout.Label(Dispatch()+"    R  REVIEW "+(review?"ON":"OFF"));
-            GUILayout.Label("T  TEACH NEXT R6    WASD  OFFSET    Q/E  LIFT    [ ]  SPACING    ENTER  TEST    ESC  BACK");
-            GUILayout.EndArea();
         }
     }
 }

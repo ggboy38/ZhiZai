@@ -6,19 +6,23 @@ using Item = ZhiZai.Robotics.PortalOrder.Item;
 
 namespace ZhiZai.Robotics
 {
+    public enum CartonCase { Normal, Offset, Weighted, WideTape, Fragile }
+
     [Serializable]
     public sealed class RailSkill
     {
         public string version,source,carton;
         public int length,width,height,grams;
-        public float u,v,lift,spacing;
+        public CartonCase training;
+        public float u,v,lift,spacing,crossHeight,side;
         public const string Version="r6-dual-infeed-1";
 
-        public bool Fits(Item a) => version==Version && (source=="vr" || source=="desktop") &&
+        public bool Fits(Item a) => training==a.training && version==Version && (source=="vr" || source=="desktop") &&
             !string.IsNullOrEmpty(carton) && grams>0 && grams<=6000 && Math.Abs((long)grams-a.grams)<=750 &&
             length>=160 && width>=160 && height>=80 && Mathf.Abs(length-a.FeedLength)<=100 &&
             Mathf.Abs(width-a.FeedWidth)<=100 && Mathf.Abs(height-a.height)<=100 &&
             Mathf.Abs(u)<=.08f && Mathf.Abs(v)<=.04f && lift>=.075f && lift<=.112f &&
+            crossHeight>=0 && crossHeight<=.195f && Mathf.Abs(side)<=.06f &&
             spacing>=.064f && spacing<=.116f && RailFeed.Accepts(a) &&
             RailFeed.Seals(a,u*a.FeedLength*.001f,v*a.FeedWidth*.001f,spacing);
 
@@ -47,7 +51,7 @@ namespace ZhiZai.Robotics
         {
             if(s==null || s.version!=RailSkill.Version)throw new InvalidDataException("INVALID R6 SKILL");
             items.RemoveAll(old=>old.length==s.length && old.width==s.width &&
-                old.height==s.height && old.grams==s.grams);
+                old.height==s.height && old.grams==s.grams && old.training==s.training);
             items.Insert(0,s);
         }
         public RailSkill Match(Item a)
@@ -94,7 +98,9 @@ namespace ZhiZai.Robotics
         {
             if(!Accepts(a) || !(gap>=.064f && gap<=.116f && Mathf.Abs(x)+.025f<=a.FeedLength*.0005f))return false;
             float left=z-gap*.5f,right=z+gap*.5f;
-            return left<=-.038f && right>=.038f && Mathf.Max(-left,right)+.025f<=a.FeedWidth*.0005f;
+            if(a.training==CartonCase.Weighted && Mathf.Abs(x-a.FeedLength*.000054f)>a.FeedLength*.000018f)return false;
+            float avoid=a.training==CartonCase.WideTape ? .052f : .038f;
+            return left<=-avoid && right>=avoid && Mathf.Max(-left,right)+.025f<=a.FeedWidth*.0005f;
         }
 
         public readonly Item part;
@@ -107,13 +113,47 @@ namespace ZhiZai.Robotics
         public bool ready => stage==Stage.Clear;
         public float spacing {get;private set;}=.096f;
         public Vector3 Pivot => new Vector3(BaseX,BaseY,slide);
-        public Vector3 Pick => new Vector3(2.51f,Table+part.height*.001f,StartZ);
+        public Vector3 Pick => new Vector3(part.training==CartonCase.Offset ? 2.546f : 2.51f,Table+part.height*.001f,StartZ);
         public Vector3 Place => new Vector3(2.45f,Pick.y,EndZ);
         public Vector3 Center => (held ? tcp.position-offset : stage>=Stage.Retreat ? Place : Pick)
             - Vector3.up*(part.height*.0005f);
         public float clearance {get;private set;}=.09f;
         public Bounds? obstruction;
         Vector3 offset;
+        int segment;
+        public bool StartOfTransfer => stage==Stage.Transfer && segment==0 && slide==StartZ;
+        public float crossHeight {get;private set;}
+        public float side {get;private set;}
+        public static readonly Bounds RaisedGate=new Bounds(new Vector3(2.45f,.478f,-.13f),new Vector3(.85f,.096f,.055f));
+        public Vector3 Waypoint(bool exit,float height,float shift) =>
+            (exit?Place:Pick)+offset+new Vector3(shift,height,0);
+
+        // Dry-run from the held pose, including the empty return. Step only replaces joints.
+        public string ValidateRoute(float height,float shift)
+        {
+            if(!held || stage!=Stage.Transfer || segment!=0 || !(height>=clearance && height<=.195f) ||
+                !(Mathf.Abs(shift)<=.06f))return "ROUTE LIMIT";
+            var trial=(RailFeed)MemberwiseClone();
+            trial.crossHeight=height;trial.side=shift;
+            for(int k=0;k<700 && !trial.ready;k++)
+            {
+                string err=trial.Step();
+                if(err!=null)return err;
+            }
+            return trial.ready?null:"ROUTE TIMEOUT";
+        }
+        public RailSkill AuthorRoute(float height,float shift,string source)
+        {
+            if(ValidateRoute(height,shift)!=null)return null;
+            var s=new RailSkill{version=RailSkill.Version,source=source,carton=part.code,training=part.training,
+                length=part.FeedLength,width=part.FeedWidth,height=part.height,grams=part.grams,
+                u=offset.x*1000/part.FeedLength,v=offset.z*1000/part.FeedWidth,lift=clearance,
+                spacing=spacing,crossHeight=height,side=shift};
+            if(!s.Fits(part))return null;
+            crossHeight=height;side=shift;
+            return s;
+        }
+
         int dwell;
         readonly Vector3[] links=new Vector3[6];
 
@@ -206,6 +246,7 @@ namespace ZhiZai.Robotics
             var d=tcp.position-Pick;
             float width=part.FeedWidth*.001f,length=part.FeedLength*.001f;
             gap=Mathf.Clamp(spacing,.090f,Mathf.Min(.116f,width-.052f));
+            if(part.training==CartonCase.Offset && Mathf.Abs(d.x)>.015f)return false;
             if(stage!=Stage.Ready || Mathf.Abs(d.x)>length*.22f || Mathf.Abs(d.z)>width*.22f ||
                 d.y<0 || d.y>.16f || Quaternion.Angle(tcp.rotation,Facing)>16)return false;
             float margin=Mathf.Min(width*.039f,Mathf.Min(gap*.5f-.039f,(width-gap)*.5f-.026f));
@@ -220,7 +261,7 @@ namespace ZhiZai.Robotics
         {
             var delta=tcp.position-Pick;
             if(stage!=Stage.Ready || Quaternion.Angle(tcp.rotation,Facing)>8)return null;
-            var skill=new RailSkill{version=RailSkill.Version,source=source,carton=part.code,
+            var skill=new RailSkill{version=RailSkill.Version,source=source,carton=part.code,training=part.training,
                 length=part.FeedLength,width=part.FeedWidth,height=part.height,grams=part.grams,
                 u=delta.x*1000/part.FeedLength,v=delta.z*1000/part.FeedWidth,lift=delta.y,spacing=spacing};
             return skill.Fits(part)?skill:null;
@@ -236,6 +277,8 @@ namespace ZhiZai.Robotics
                 spacing=skill.spacing;clearance=skill.lift;reused=true;
             }
             else spacing=.096f;
+            crossHeight=Mathf.Max(clearance,skill==null?0:skill.crossHeight);
+            side=skill==null?0:skill.side;
             stage=Stage.Approach;
         }
 
@@ -250,27 +293,36 @@ namespace ZhiZai.Robotics
                     return "BAD SEAL";
                 var problem=Collision(tcp,slide,joints);
                 if(problem!=null)return problem;
-                if(++dwell==9){dwell=0;held=acquire;stage++;}
+                if(++dwell==(part.training==CartonCase.Fragile?18:9)){dwell=0;held=acquire;stage++;}
                 return null;
             }
             Vector3 up=Vector3.up*clearance;
             Vector3 end;
+            bool via=stage==Stage.Transfer && (crossHeight>clearance || side!=0);
             switch(stage)
             {
                 case Stage.Approach:end=Pick+offset;break;
                 case Stage.Lift:end=Pick+offset+up;break;
-                case Stage.Transfer:end=Place+offset+up;break;
+                case Stage.Transfer:
+                    end=via && segment<2?Waypoint(segment==1,crossHeight,side):Place+offset+up;
+                    break;
                 case Stage.Lower:end=Place+offset;break;
                 case Stage.Retreat:end=Place+offset+up;break;
                 default:end=Park;break;
             }
             float distance=Vector3.Distance(tcp.position,end);
             float speed=stage==Stage.Transfer || stage==Stage.Return?.014f:.005f;
+            if(held && part.training==CartonCase.Fragile)speed*=.55f;
             float f=distance<=speed?1:speed/distance;
             float z=stage==Stage.Transfer || stage==Stage.Lower || stage==Stage.Retreat ? EndZ : StartZ;
+            if(via && segment==0)z=StartZ;
             var next=new Pose(Vector3.Lerp(tcp.position,end,f),Quaternion.RotateTowards(tcp.rotation,Facing,1.5f));
             var err=Move(next,Mathf.Lerp(slide,z,f));
-            if(err==null && f==1 && Quaternion.Angle(next.rotation,Facing)<.1f)stage++;
+            if(err==null && f==1 && Quaternion.Angle(next.rotation,Facing)<.1f)
+            {
+                if(via && segment<2)segment++;
+                else stage++;
+            }
             return err;
         }
 

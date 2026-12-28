@@ -1,0 +1,325 @@
+using UnityEngine;
+using UnityEngine.XR;
+
+namespace ZhiZai.Robotics
+{
+    public sealed partial class PortalRunner
+    {
+        Font chinese;
+        TextMesh board,wrist;
+        Material whitePanel;
+        Transform destination;
+        bool gateNext,routeDrag,menuOpen,stickHeld,twoHands,aiming;
+        int choice;
+        CartonCase sample;
+        readonly string[] cases={"普通","进站偏移","偏重箱","宽封带","易损箱"};
+        float routeHeight,routeSide,firstHeight,firstSide,firstSpan,firstAngle,startYaw,startScale;
+        Vector3 dragStart;
+        string routeReason;
+        readonly string[] commands={"供料工位","龙门码垛","整车总览","配载沙盘","车厢复核","新箱复核","挡板演练","预约示教","箱型"};
+        readonly string[] stages={"待示教","接近箱面","双盘吸合","提箱","沿轨搬运","下放","释放","退让","回程","交接完成"};
+
+        TextMesh Sign(string name,Transform parent,float size,float width,float height,bool dark)
+        {
+            var face=new GameObject(name,typeof(TextMesh)).GetComponent<TextMesh>();
+            face.transform.SetParent(parent,false);
+            face.anchor=TextAnchor.MiddleCenter;face.alignment=TextAlignment.Center;
+            face.font=chinese;face.fontSize=52;face.characterSize=size;
+            face.GetComponent<MeshRenderer>().sharedMaterial=chinese.material;
+            face.color=dark?Color.white:new Color(.05f,.14f,.28f);
+            var plate=GameObject.CreatePrimitive(PrimitiveType.Cube);
+            plate.GetComponent<Collider>().enabled=false;
+            plate.transform.SetParent(face.transform,false);
+            plate.transform.localScale=new Vector3(width,height,.008f);
+            plate.transform.localPosition=Vector3.forward*.012f;
+            if(dark)plate.GetComponent<Renderer>().material.color=new Color(.03f,.10f,.21f);
+            else plate.GetComponent<Renderer>().sharedMaterial=whitePanel;
+            return face;
+        }
+        void SetupConsole()
+        {
+            chinese=Resources.Load<Font>("DepotCN");
+            if(!chinese)throw new System.InvalidOperationException("MISSING DEPOT FONT");
+            whitePanel=new Material(Resources.Load<Material>("Pointer")){color=new Color(.96f,.985f,1)};
+            board=Sign("Live dispatch",transform,.024f,3.86f,1.04f,true);
+            board.transform.position=new Vector3(1.61f,3.55f,3.15f);
+            if(!xr)return;
+            wrist=Sign("Wrist",transform,.0056f,.44f,.39f,false);
+            wrist.gameObject.SetActive(false);
+            destination=GameObject.CreatePrimitive(PrimitiveType.Cylinder).transform;
+            destination.GetComponent<Collider>().enabled=false;
+            destination.SetParent(transform,false);
+            destination.localScale=new Vector3(.3f,.005f,.3f);
+            destination.gameObject.SetActive(false);
+        }
+        void OnDestroy()
+        {
+            if(whitePanel)Destroy(whitePanel);
+        }
+        void UpdateBoard()
+        {
+            var v=motion.job;
+            string state=complete?"整单完成":cycle.RouteHold?"等待接管":paused?"已暂停":"运行中";
+            string message=$"<color=#72C7FF>智载空间     /     物流装载中心</color>     {state}\n"+
+                $"第 {v.truck} 车     托盘 {v.pallet}     第 {v.stop} 站\n"+
+                $"已验收 {verified} / {total} 箱      本托 {motion.index} / {v.items.Length} 箱\n"+
+                $"地轨 {railCount+(complete?0:cycle.transfers)} 箱     模板复用 {reusedCount+(complete?0:cycle.reuses)} 次";
+            if(board.text!=message)board.text=message;
+        }
+        string PanelText()
+        {
+            string bottom=$"{verified}/{total} 箱    {speed}x    X 换位    Y 返回";
+            if(fault!=null)return "作业停止\n"+fault+"\nY 返回";
+            if(blockedBy!=null)return "跟踪暂停    请唤醒手柄\n松开按键后按 A 继续";
+            if(status=="CONNECTION LOST")return "回执中断\n恢复连接后按 A 重试";
+            if(station>=3)return view.AuditInfo()+(station==3?
+                "\nA 换站   B 换车   右扳机 分解   X 返回":"\nA 换站    B 换车    X 返回");
+            if(complete)return $"整单完成    {verified} 箱\n地轨 {railCount} 箱    复用 {reusedCount} 次\nY 返回";
+            if(menuOpen)return "腕部菜单\n左摇杆选择   右扳机确认";
+            if(paused)return "已暂停    A 运行    B 示教\n"+
+                (gateNext?"已预约挡板演练":sample!=CartonCase.Normal?"下一箱    "+cases[(int)sample]:"按右摇杆    新箱复核 "+(review?"开":"关"))+
+                "\n左扳机 菜单    X 换位    Y 返回";
+            if(cycle!=null && cycle.RouteHold)
+            {
+                if(station!=0)return "搬运受阻    已持箱\n按 X 返回供料工位接管";
+                string verdict=routeReason==null?"路径通过    扣扳机继续":
+                    routeReason=="CARTON / FIXTURE"?"挡板过高    抬高手柄":"路径受阻    调整高度或横移";
+                return $"接管    提升 {routeHeight*1000:F0}    横移 {routeSide*1000:F0} mm\n{verdict}\n侧握调路径    B 重置";
+            }
+            if(cycle!=null && cycle.Preview)
+            {
+                var f=cycle.feed;
+                if(station!=0)return "等待人工示教\n按 X 返回供料工位";
+                string prompt=confirm?"正在验证路径":!aligned?"自动对位":hint=="TRIGGER TO TEST"?"扣右扳机试抓":
+                    hint=="B TO RECENTER"?"偏移过大    B 回正":hint.Contains("RESET")?"抓取受限    B 回正":"侧握微调";
+                if(aligned && !confirm)
+                {
+                    if(f.part.training==CartonCase.Weighted && !f.AssistedTarget(out _,out _))prompt="侧握向右微调至绿点";
+                    if(f.part.training==CartonCase.WideTape && !f.AssistedTarget(out _,out _))prompt="向右推摇杆增大间距";
+                    if(f.part.training==CartonCase.Offset && Mathf.Abs(f.tcp.position.x-f.Pick.x)>.015f)prompt="右移到箱面标记";
+                }
+                return $"{cases[(int)f.part.training]}   {f.part.code}   {f.part.grams/1000f:F1} kg\n{prompt}    B 回正\n双盘间距 {f.spacing*1000:F0} mm    右摇杆调整";
+            }
+            string state=cycle!=null && cycle.Active?"六轴    "+stages[(int)cycle.feed.stage]:
+                motion==null?"等待任务":motion.phase=="LOAD TRUCK"?"整托入车":motion.held?"龙门搬运":"龙门码垛";
+            string mode=gateNext?"挡板演练已预约":queueTeach?"等待示教":review?"新箱复核已开启":"A 暂停    左扳机 菜单";
+            return state+"\n"+mode+"\n"+bottom;
+        }
+
+        void Pulse(float intensity)
+        {
+            if(!xr)return;
+            var d=InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+            if(d.TryGetHapticCapabilities(out var c) && c.supportsImpulse)d.SendHapticImpulse(0,intensity,.09f);
+        }
+        void ResetConsole()
+        {
+            menuOpen=routeDrag=twoHands=aiming=false;
+            if(wrist)wrist.gameObject.SetActive(false);
+            if(destination)destination.gameObject.SetActive(false);
+        }
+        void Go(int next)
+        {
+            confirm=false;clutch.Release();grip=false;ResetConsole();
+            station=next;
+            if(next>=3){paused=true;accumulator=0;}
+            view.Review(next>=3?next:0);
+            if(xr)PositionStage();
+            else if(next<3)view.Frame(next==0?3:next==1?0:2);
+            Pulse(.18f);
+        }
+        void Command(int code)
+        {
+            if(code<5){Go(code);return;}
+            if(code==5)ToggleReview();
+            if(code==6 && offline!=null && !cycle.RouteHold && !complete)
+                gateNext=cycle.gateQueued=!gateNext;
+            if(code==7 && station<3)Teach();
+            if(code==8 && offline!=null && !complete)
+                cycle.nextCase=sample=(CartonCase)(((int)sample+1)%cases.Length);
+        }
+        void Route(float height,float side,bool test)
+        {
+            float h=Mathf.Clamp(height,cycle.feed.clearance,.195f);
+            float x=Mathf.Clamp(side,-.06f,.06f);
+            if(Mathf.Abs(h-routeHeight)>.0009f || Mathf.Abs(x-routeSide)>.0009f)
+            {
+                routeHeight=h;routeSide=x;
+                routeReason=cycle.feed.ValidateRoute(h,x);
+            }
+            if(!test)return;
+            routeReason=cycle.ResumeRoute(routeHeight,routeSide,xr?"vr":"desktop");
+            Pulse(routeReason==null ? .3f : .7f);
+            if(routeReason==null)
+            {
+                routeDrag=false;grip=false;clutch.Release();
+                Debug.Log($"DOCK_REROUTE h={routeHeight} side={routeSide}");
+            }
+        }
+        bool DesktopConsole()
+        {
+            if(Input.GetKeyDown(KeyCode.M))Go(station==3?0:3);
+            if(Input.GetKeyDown(KeyCode.I))Go(station==4?0:4);
+            if(station>=3)
+            {
+                if(Input.GetKeyDown(KeyCode.N))view.Review(station,0,1);
+                if(Input.GetKeyDown(KeyCode.V))view.Review(station,1);
+                if(Input.GetKeyDown(KeyCode.F))view.Review(station,0,0,true);
+                if(Input.GetMouseButton(1))view.heading+=Input.GetAxis("Mouse X")*3;
+                view.scale=Mathf.Clamp(view.scale+Input.mouseScrollDelta.y*.09f,.5f,1.45f);
+                return true;
+            }
+            if(Input.GetKeyDown(KeyCode.G))Command(6);
+            if(Input.GetKeyDown(KeyCode.K))Command(8);
+            if(!cycle.RouteHold || paused)return false;
+            float delta=Time.unscaledDeltaTime*.05f;
+            Route(routeHeight+Input.GetAxisRaw("Vertical")*delta,routeSide+Input.GetAxisRaw("Horizontal")*delta,
+                Input.GetKeyDown(KeyCode.Return));
+            return true;
+        }
+        bool ConsoleInput(InputDevice left,InputDevice right,bool g,bool t,bool a,bool b,bool x)
+        {
+            if(cycle==null || view==null)return false;
+            bool valid=PoseOf(left,out var palm);
+            left.TryGetFeatureValue(CommonUsages.triggerButton,out bool show);
+            left.TryGetFeatureValue(CommonUsages.primary2DAxis,out var stick);
+            left.TryGetFeatureValue(CommonUsages.gripButton,out bool grab);
+            if(valid && show)
+            {
+                if(!menuOpen)
+                {
+                    clutch.Release();grip=confirm=routeDrag=twoHands=false;
+                    paused=true;accumulator=0;
+                    aiming=false;destination.gameObject.SetActive(false);
+                }
+                menuOpen=true;wrist.gameObject.SetActive(true);
+                var pos=origin.TransformPoint(palm.position)+Vector3.up*.205f;
+                wrist.transform.SetPositionAndRotation(pos,Quaternion.LookRotation(pos-view.Camera.transform.position));
+                if(Mathf.Abs(stick.y)<.3f)stickHeld=false;
+                if(!stickHeld && Mathf.Abs(stick.y)>.68f)
+                {
+                    choice=(choice+(stick.y>0?commands.Length-1:1))%commands.Length;stickHeld=true;Pulse(.1f);
+                }
+                string body="<color=#1863C7>智载空间   /   工位</color>";
+                for(int i=0;i<commands.Length;i++)
+                {
+                    string row=commands[i];
+                    if(i==5)row+=review?"   开":"   关";
+                    if(i==6)row+=offline==null?"   仅离线":gateNext?"   开":"   关";
+                    if(i==8)row+="   "+(offline==null?"仅离线":cases[(int)sample]);
+                    body+="\n"+(choice==i?"<color=#165DE0>【 "+row+" 】</color>":row);
+                }
+                wrist.text=body;
+                if(t && !wasT)Command(choice);
+                return true;
+            }
+            if(menuOpen){ResetConsole();return true;}
+            if(station>=3)
+            {
+                if(x && !wasX){Go(0);return true;}
+                if(a && !wasA)view.Review(station,0,1);
+                if(b && !wasB)view.Review(station,1);
+                if(t && !wasT && !g && station==3)view.Review(3,0,0,true);
+                if(valid && grab && g && station==3)
+                {
+                    var d=hand.position-palm.position;
+                    float angle=Mathf.Atan2(d.z,d.x)*Mathf.Rad2Deg;
+                    if(!twoHands && d.magnitude>.1f)
+                    {
+                        firstSpan=d.magnitude;firstAngle=angle;startScale=view.scale;startYaw=view.heading;
+                        twoHands=true;
+                    }
+                    if(twoHands)
+                    {
+                        view.scale=Mathf.Clamp(startScale*d.magnitude/firstSpan,.5f,1.45f);
+                        view.heading=startYaw-Mathf.DeltaAngle(firstAngle,angle);
+                    }
+                }
+                else twoHands=false;
+                return true;
+            }
+            if(cycle.RouteHold && !paused && station==0)
+            {
+                if(a && !wasA){paused=true;routeDrag=false;return true;}
+                if(x && !wasX){Go(1);return true;}
+                if(g && !routeDrag)
+                {
+                    routeDrag=true;dragStart=hand.position;firstHeight=routeHeight;firstSide=routeSide;
+                }
+                if(!g)routeDrag=false;
+                if(b && !wasB){routeDrag=false;Route(cycle.feed.clearance,0,false);}
+                else if(routeDrag)Route(firstHeight+(hand.position.y-dragStart.y)*.45f,
+                    firstSide+(hand.position.x-dragStart.x)*.25f,t && !wasT);
+                else if(t && !wasT)Route(routeHeight,routeSide,true);
+                return true;
+            }
+            if(station<2 && valid && !g && !t && !cycle.Preview && !cycle.RouteHold)
+            {
+                if(stick.y>.7f)
+                {
+                    var dir=palm.rotation*Vector3.forward;
+                    float floor=-origin.position.y;
+                    float distance=dir.y<-.12f?(floor-palm.position.y)/dir.y:-1;
+                    var goal=origin.TransformPoint(palm.position+dir*distance);
+                    aiming=distance>.2f && distance<7f && goal.x>.15f && goal.x<6.1f &&
+                        goal.z> -5.6f && goal.z< -1.5f;
+                    destination.gameObject.SetActive(aiming);
+                    if(aiming)destination.position=new Vector3(goal.x,.01f,goal.z);
+                }
+                else if(aiming && stick.magnitude<.25f)
+                {
+                    var head=view.Camera.transform.localPosition;
+                    origin.position=new Vector3(destination.position.x-head.x,origin.position.y,destination.position.z-head.z);
+                    aiming=false;destination.gameObject.SetActive(false);Pulse(.18f);
+                }
+            }
+            else if(aiming){aiming=false;destination.gameObject.SetActive(false);}
+            return false;
+        }
+        void ChineseGui()
+        {
+            var prior=GUI.skin.font;
+            GUI.skin.font=chinese;
+            var text=new GUIStyle(GUI.skin.label){fontSize=16,alignment=TextAnchor.MiddleLeft};
+            var title=new GUIStyle(text){fontSize=20,fontStyle=FontStyle.Bold};
+            var button=new GUIStyle(GUI.skin.button){fontSize=15};
+            GUI.color=new Color(.045f,.11f,.21f,.96f);
+            GUI.DrawTexture(new Rect(16,16,338,167),Texture2D.whiteTexture);
+            GUI.color=new Color(.31f,.79f,1);
+            GUI.Label(new Rect(32,24,310,32),"智载空间     /     "+(station>=3?"计划复核":"装载调度"),title);
+            GUI.color=Color.white;
+            string prompt=station>=3?view.AuditInfo()+"\nN 换站   V 换车   F 分解   M 沙盘":
+                cycle.RouteHold?$"搬运受阻   提升 {routeHeight*1000:F0} mm\n方向键调路径    回车复验\n"+(routeReason==null?"路径可用":"请提高越障点或减小横移"):
+                cycle.Preview?PanelText():
+                $"验收 {verified}/{total} 箱    {speed}x    "+(paused?"已暂停":complete?"完成":"运行中")+
+                $"\n{status}\n地轨 {railCount+(complete?0:cycle.transfers)} 箱    复用 {reusedCount+(complete?0:cycle.reuses)} 次";
+            GUI.Label(new Rect(32,61,312,82),fault??prompt,text);
+            GUI.Label(new Rect(32,140,308,34),station>=3?"按住右键旋转   滚轮缩放":cycle.Preview?"WASD 移动   [ ] 间距   回车试抓":"T 预约示教     G 挡板演练    R 复核",text);
+            GUILayout.BeginArea(new Rect(16,Screen.height-62,Screen.width-32,50));
+            GUILayout.BeginHorizontal();
+            bool Press(string caption)=>GUILayout.Button(caption,button,GUILayout.Height(41));
+            if(station>=3)
+            {
+                if(Press("下一车"))view.Review(station,1);
+                if(Press("下一站"))view.Review(station,0,1);
+                if(station==3 && Press("拆分托盘"))view.Review(3,0,0,true);
+                if(Press(station==3?"进入车厢":"配载沙盘"))Go(station==3?4:3);
+                if(Press("返回工位"))Go(0);
+            }
+            else
+            {
+                if(Press(paused?"继续":"暂停"))paused=!paused;
+                if(Press("视角"))view.Next();
+                if(Press("配载沙盘"))Go(3);
+                if(Press("预约示教"))Teach();
+                if(Press(review?"复核开":"复核关"))ToggleReview();
+                if(offline!=null && Press(cases[(int)sample]+" K"))Command(8);
+                if(offline!=null && Press(gateNext?"取消挡板":"挡板演练"))Command(6);
+                if(Press("速度 "+speed+"x"))speed=speed==1?4:speed==4?12:speed==12?32:1;
+                if(status=="CONNECTION LOST" && Press("重试"))retry=true;
+            }
+            if(Press("退出"))CloseDock();
+            GUILayout.EndHorizontal();GUILayout.EndArea();GUI.skin.font=prior;
+        }
+    }
+}

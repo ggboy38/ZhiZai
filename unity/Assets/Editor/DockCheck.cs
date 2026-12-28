@@ -38,6 +38,23 @@ public static class DockCheck
         {
             var order=JsonUtility.FromJson<PortalOrder>(Resources.Load<TextAsset>(name).text);
             var first=order.jobs[0].items[0];
+            var desk=new GameObject("Review checks");
+            try
+            {
+                var view=new PortalView(desk.transform,order,true){headset=true};
+                view.Review(3);
+                for(int i=0;i<order.routes.Length;i++)
+                {
+                    Require(view.Stop.stop==0 && view.Stop.boxes>0,"bad dispatch");
+                    for(int k=1;k<view.Route.steps.Length;k++)view.Review(3,0,1,true);
+                    Require(view.Stop.boxes==0,"unload");
+                    view.Review(4);
+                    view.Review(3,1);
+                }
+                Require(view.truckPage==0,"truck cycle");
+                Debug.Log("DESK_OK "+name);
+            }
+            finally{UnityEngine.Object.DestroyImmediate(desk);}
             if(name=="DockPractice")
             {
                 var rig=new RailFeed(first);
@@ -81,6 +98,39 @@ public static class DockCheck
                 Require(!guided.Preview && saved==0,"early learn");
                 while(guided.Active)guided.Advance();
                 Require(saved==1 && guided.portal.report.values.Count==0,"commit on retreat");
+                var library=new RailLibrary();
+                var interrupted=new DockCycle(new PortalMotion(order,0),library){gateQueued=true};
+                for(int t=0;t<150 && !interrupted.RouteHold;t++)interrupted.Advance();
+                Require(interrupted.RouteHold && interrupted.feed.held,"gate did not stop load");
+                var hold=interrupted.feed.tcp.position;
+                Require(interrupted.ResumeRoute(.10f,0,"desktop")!=null,"low path accepted");
+                interrupted.Advance();
+                Require(interrupted.feed.tcp.position==hold && library.items.Count==0,"held pose moved");
+                Require(interrupted.ResumeRoute(.15f,.01f,"desktop")==null,"valid detour rejected");
+                while(interrupted.Active)interrupted.Advance();
+                Require(library.items.Count==1 && interrupted.transfers==1,"detour uncommitted");
+                var again=new DockCycle(new PortalMotion(order,0),library){gateQueued=true};
+                again.Advance();
+                for(int i=0;i<600 && again.Active && !again.RouteHold;i++)again.Advance();
+                Require(again.transfers==1 && again.reuses==1,"gate route reuse");
+                Debug.Log("GATE_OK blocked / rejected / rerouted / reused");
+                foreach(var sample in new[]{CartonCase.Weighted,CartonCase.Offset,CartonCase.WideTape,CartonCase.Fragile})
+                {
+                    var run=new DockCycle(new PortalMotion(order,0),baseline){nextCase=sample};
+                    run.Advance();
+                    var arm=run.feed;
+                    Require(run.Preview && baseline.Match(arm.part)==null,"training isolation");
+                    var pos=target;
+                    for(int i=0;i<70;i++)Require(arm.Guide(pos,.096f)==null,"initial pose");
+                    if(sample!=CartonCase.Fragile)Require(!arm.AssistedTarget(out _,out _),"incorrect pose");
+                    pos.position=arm.Pick+Vector3.up*.09f;
+                    if(sample==CartonCase.Weighted)pos.position.x+=arm.part.FeedLength*.000054f;
+                    for(int i=0;i<30;i++)Require(arm.Guide(pos,.11f)==null,"new pose");
+                    Require(run.Assist("desktop")==null && !run.Preview,"manual case failed");
+                    for(int i=0;i<700 && run.Active;i++)run.Advance();
+                    Require(run.transfers==1 && baseline.Match(arm.part)!=null,"handoff");
+                    Debug.Log("CASE_OK "+sample);
+                }
                 var tooHeavy=new PortalOrder.Item{length=490,width=380,height=190,grams=6001};
                 Require(!RailFeed.Accepts(tooHeavy) && !skill.Fits(tooHeavy),"load limit");
                 int height=order.vehicle.door_height;
