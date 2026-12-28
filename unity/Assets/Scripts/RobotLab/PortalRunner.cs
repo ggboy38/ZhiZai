@@ -16,6 +16,9 @@ namespace ZhiZai.Robotics
         string url,key,status="CONNECTING",fault;
         bool check,paused,retry,running,complete;
         int verified,total,speed=12;
+        bool labQueued,labOpen;
+        int lane;
+        RailSkill labPlan;
         float accumulator;
         public void Bind(string endpoint,string id,bool automatic)
         {
@@ -66,6 +69,9 @@ namespace ZhiZai.Robotics
                     if((offline==null && order.id!=key) || order.count<1 || order.count>500 || order.jobs.Length==0)
                         throw new FormatException("BAD PLAN");
                     total=order.count;
+                    lane=offline!=null && labQueued?2:order.feed_lane;
+                    LabRoute.Gate(lane);
+                    if(lane!=0 && !dock)throw new InvalidOperationException("USE DOCK FOR R6 ORDER");
                     if(check)PortalMotion.CheckInterlock(order);
                     if(dock && offline==null)Debug.Log($"DOCK_ORDER id={key} count={total} check={check}");
                     if(!check)view=new PortalView(transform,order,dock);
@@ -81,7 +87,7 @@ namespace ZhiZai.Robotics
                     motion=new PortalMotion(order,i);
                     if(dock)
                     {
-                        cycle=new DockCycle(motion,library){waiting=queueTeach,review=review,save=SaveSkill,gateQueued=gateNext,nextCase=sample};
+                        cycle=new DockCycle(motion,library){waiting=queueTeach,review=review,save=SaveSkill,gateQueued=gateNext,nextCase=sample,lane=lane};
                         if(view!=null)view.cycle=cycle;
                         status+=$"  STOP {j.stop}";
                     }
@@ -94,9 +100,15 @@ namespace ZhiZai.Robotics
                         continue;
                     }
                     running=true;
+                    if(dock && !check && labQueued && cycle.CanInspect)EnterLab();
                     if(check)
                     {
-                        while(!motion.docked)Advance();
+                        while(!motion.docked)
+                        {
+                            Advance();
+                            if(dock && (cycle.blocked || cycle.Preview || cycle.RouteHold))
+                                throw new InvalidOperationException("FEED NEEDS REVIEW "+motion.job.items[motion.index].code);
+                        }
                         running=false;
                     }
                 }
@@ -125,7 +137,7 @@ namespace ZhiZai.Robotics
                 if(dock)
                 {
                     railCount+=cycle.transfers;reusedCount+=cycle.reuses;
-                    Debug.Log($"DOCK_RESULT rail={railCount} reuse={reusedCount} offline={offline!=null} pallet={j.pallet}");
+                    Debug.Log($"DOCK_RESULT rail={railCount} reuse={reusedCount} offline={offline!=null} pallet={j.pallet} lane={lane} detours={cycle.detours}");
                 }
                 Debug.Log($"PORTAL_RECEIPT {j.pallet} truck={j.truck} ticks={motion.report.values.Count} boxes={j.items.Length} verified={verified} dx={j.dx} detours={j.detours}");
                 if(photo!=null && (i==5 || i==order.jobs.Length-1))
@@ -137,7 +149,7 @@ namespace ZhiZai.Robotics
                 if(!check)yield return new WaitForSecondsRealtime(.45f);
             }
             if(verified!=total){Fail("COUNT MISMATCH");yield break;}
-            complete=true;status="ALL TRUCKS LOADED";
+            complete=true;labQueued=false;status="ALL TRUCKS LOADED";
             Debug.Log($"PORTAL_END {verified}/{total}");
             if(check)Application.Quit(0);
         }
@@ -173,10 +185,12 @@ namespace ZhiZai.Robotics
                     accumulator+=Mathf.Min(.1f,Time.unscaledDeltaTime)*30*(cycle!=null && (cycle.Preview || cycle.Carrying)?1:speed);
                     while(accumulator>=1 && !motion.docked)
                     {
+                        if(cycle!=null && labQueued && cycle.CanInspect){EnterLab();break;}
                         if(cycle!=null && cycle.RouteHold){accumulator=0;break;}
                         if(cycle!=null && cycle.Carrying){DriveCarry();accumulator=0;break;}
                         if(cycle!=null && cycle.Preview){Guide();accumulator=0;break;}
                         Advance();accumulator--;
+                        if(cycle!=null && cycle.blocked){EnterLab();break;}
                     }
                     if(motion.docked){running=false;accumulator=0;}
                 }

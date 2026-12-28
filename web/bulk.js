@@ -67,6 +67,9 @@ function draw(){
  $("meta").textContent=t?"第 "+t.stop+" 站　/　含托 "+kg(t.grams)+"　/　高 "+t.height+" mm":"本车已卸空";
  $("dispatch").textContent=!t?"可返回发车状态查看装车顺序。":order.gantry?(t.paths?"龙门预检通过　可查看下方绕行路径":"整单未装完，等待龙门预检"):t.robot?"机器人候选　进入 Unity 后校验可达性与路径":"转人工　托型、吸附许可、箱数或规格超出工位范围";
  if(t && order.gantry){
+   const lane=order.feed_lane===undefined?0:order.feed_lane;
+   const rail=t.items.filter(a=>a.grams<=6000 && a.height<=340 && (a.rotated?a.width:a.length)<=550 && (a.rotated?a.length:a.width)<=480);
+   $("dispatch").textContent+="　"+["标准供料","升降挡板","狭窄侧通道","封闭测试"][lane]+"　六轴候选 "+rail.length+" 箱，直供 "+(t.items.length-rail.length)+" 箱。六轴轨迹由 Unity 复验。";
    const aperture=Math.min(v.height,v.door_height||v.height);
    const limit=Math.min(1600,order.pallet.max_height,aperture-30);
    $("meta").textContent+="　含托上限 "+limit+" mm　扣除 30 mm 后门洞余量 "+(aperture-t.height-30)+" mm";
@@ -161,7 +164,8 @@ $("preset").onchange=guard(sample);
 $("edit").onclick=()=>{
  if(!order)return;
  $("ref").value=order.reference;$("fixture").value=order.gantry?"2":+order.pallet.fixture;
- $("fixture").onchange=()=>{$("gate").hidden=$("fixture").value!=="2"};
+ $("feedLane").value=order.feed_lane===undefined?"0":String(order.feed_lane);
+ $("fixture").onchange=()=>{$("feedLane").hidden=$("gate").hidden=$("fixture").value!=="2"};
  $("gate").value=order.gantry?"keep":"normal";$("fixture").onchange();
  for(const [group,schema] of Object.entries(fields)){
    $(group).replaceChildren();
@@ -187,6 +191,7 @@ $("form").onsubmit=e=>{
  e.preventDefault();guard(async()=>{
    const o={reference:$("ref").value,gantry:$("fixture").value==="2",pallet:{fixture:$("fixture").value==="1"},vehicle:{}};
    if(o.gantry){
+     o.feed_lane=Number($("feedLane").value);
      const mode=$("gate").value;
      o.barriers=mode==="keep"?order.barriers:[{left:1480,right:1660,low:mode==="normal"?220:-900,high:mode==="closed"?1900:780}];
    }
@@ -204,6 +209,7 @@ $("form").onsubmit=e=>{
      return Object.fromEntries(keys.map((k,j)=>[k,j===0?a[j]:j>=7?!!+a[j]:+a[j]]))
    });
    const result=await api("preview",o);
+   if(result.missing.length===o.boxes.length && result.missing.every(m=>m.reason.includes("龙门通道")))throw Error("载货路径封闭，允许的纸箱朝向均无法通过");
    show(o,result);$("preset").value="";$("config").close();
  })()
 };

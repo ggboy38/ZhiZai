@@ -142,7 +142,10 @@ def router(database):
         result = checked(order)
         if result["missing"]:
             raise HTTPException(409, "仍有未装货箱，无法确认")
-        payload = order.model_dump(exclude=set() if order.gantry else {"gantry", "barriers"})
+        excluded = set() if order.gantry else {"gantry", "barriers"}
+        if not order.feed_lane:
+            excluded.add("feed_lane")  # Keep existing order IDs for standard lanes.
+        payload = order.model_dump(exclude=excluded)
         record = {
             "version": "portal-1" if order.gantry else "bulk-1",
             "order": payload,
@@ -189,6 +192,7 @@ def router(database):
         return {
             "id": key,
             "jobs": jobs,
+            **({"feed_lane": o.feed_lane} if o.feed_lane else {}),
             "vehicle": o.vehicle,
             "walls": o.barriers,
             "strategy": result["strategy"],
@@ -259,6 +263,7 @@ def router(database):
             trays = plan["result"]["pallets"]
             return {
                 "kind": "gantry",
+                "feed_lane": plan["order"].get("feed_lane", 0),
                 "count": len(plan["order"]["boxes"]),
                 "manual": [],
                 "done": sorted(done),

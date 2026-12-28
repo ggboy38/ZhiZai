@@ -32,7 +32,8 @@
 </main>
 <dialog id="config"><form id="form"><div class="bar"><h2>批量订单与设备</h2><button type="button" id="close">关闭</button></div>
 <div class="tools"><label>订单版本 <input id="ref" required maxlength="42" pattern="[A-Za-z0-9_\-]+"></label>
-<select id="fixture" aria-label="作业模式"><option value="1">双列机器人托盘</option><option value="2">龙门码垛及移载</option><option value="0">通用托盘 / 人工交接</option></select><select id="gate" aria-label="龙门障碍布局"><option value="normal">中央立柱</option><option value="upper">单侧封闭</option><option value="closed">全封闭测试</option><option value="keep">保留订单障碍</option></select></div>
+<select id="fixture" aria-label="作业模式"><option value="1">双列机器人托盘</option><option value="2">龙门码垛及移载</option><option value="0">通用托盘 / 人工交接</option></select><select id="gate" aria-label="龙门障碍布局"><option value="normal">中央立柱</option><option value="upper">单侧封闭</option><option value="closed">全封闭测试</option><option value="keep">保留订单障碍</option></select>
+<select id="feedLane" aria-label="六轴供料通道"><option value="0">六轴 · 标准供料</option><option value="1">六轴 · 升降挡板</option><option value="2">六轴 · 狭窄侧通道</option><option value="3">六轴 · 封闭测试</option></select></div>
 <h3>车辆参数</h3><div class="fields" id="vehicle"></div>
 <h3>托盘参数</h3><div class="fields" id="pallet"></div>
 <div class="bar"><label for="csv">货箱明细　最多 500 箱</label><a id="template" download="order.csv">下载当前 CSV</a></div>

@@ -10,6 +10,7 @@ namespace ZhiZai.Robotics
     {
         public string id,strategy;
         public int count;
+        public int feed_lane;
         public Truck vehicle;
         public Barrier[] walls;
         public Route[] routes;

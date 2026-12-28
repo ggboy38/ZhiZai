@@ -34,12 +34,13 @@ namespace ZhiZai.Robotics
             label.fontSize=48;label.characterSize=.085f;label.anchor=TextAnchor.MiddleCenter;
             label.text=reason=="ORDER UNAVAILABLE"?"订单连接失败    请检查电脑服务和 USB\nA 重读连接    B 离线练习    Y 返回":reason+"   /   Y 返回";
         }
-        public void OpenDock(Workbench owner,string endpoint,string id,bool deviceCheck=false)
+        public void OpenDock(Workbench owner,string endpoint,string id,bool deviceCheck=false,bool laboratory=false)
         {
             dock=true;bench=owner;xr=Application.platform==RuntimePlatform.Android;
             var args=Environment.GetCommandLineArgs();
             bool smoke=deviceCheck || Array.IndexOf(args,"-gantry-check")>=0;
-            paused=xr;speed=xr?2:6;
+            labQueued=laboratory;
+            paused=xr || laboratory;speed=xr?2:6;
             try {library=smoke && !deviceCheck?new RailLibrary():RailLibrary.Read();}
             catch(Exception e){Fail(e.Message);return;}
 #if DEVELOPMENT_BUILD
@@ -158,6 +159,7 @@ namespace ZhiZai.Robotics
             }
             if(cycle.Preview)
             {
+                if(cycle.lane!=0)queueTeach=true;
                 aligned=confirm=false;clutch.Release();noticeUntil=0;hint="ALIGNING";
                 Debug.Log("DOCK_TEACH PREVIEW "+cycle.feed.part.code);
             }
@@ -171,6 +173,7 @@ namespace ZhiZai.Robotics
         void Teach()
         {
             if(cycle==null || complete || fault!=null || cycle.RouteHold || cycle.Carrying)return;
+            labQueued=false;
             if(cycle.Preview)
             {
                 aligned=confirm=false;clutch.Release();noticeUntil=0;hint="RECENTER";
@@ -286,7 +289,7 @@ namespace ZhiZai.Robotics
         {
             if(!xr)
             {
-                if(Input.GetKeyDown(KeyCode.Escape)){CloseDock();return true;}
+                if(Input.GetKeyDown(KeyCode.Escape)){if(labOpen)LeaveLab();else CloseDock();return true;}
                 if(view==null || cycle==null)return false;
                 if(DesktopConsole())return false;
                 if(Input.GetKeyDown(KeyCode.P))paused=!paused;

@@ -68,6 +68,24 @@ def route(start, goal, walls):
     raise ValueError("载货路径封闭，禁止下发")
 
 
+def expanded_walls(o, length, width):
+    x, y = length / 2 + 30, width / 2 + 30
+    return [(b.left - x, b.low - y, b.right + x, b.high + y) for b in o.barriers]
+
+
+def reachable(o, length, width):
+    # Every wall starts at x >= 1300. The whole 1200 mm pallet is on its clear side.
+    try:
+        route((2450, 500), (600, 500), expanded_walls(o, length, width))
+    except ValueError:
+        return False
+    return True
+
+
+def uses_rail(b):
+    return b.grams <= 6000 and b.length <= 550 and b.width <= 480 and b.height <= 340
+
+
 def deck_limit(o):
     """Maximum laden pallet height in mm. The clearance applies only to the opening."""
     vehicle = o.vehicle
@@ -139,10 +157,7 @@ def make_job(o, result, index):
         move(2, 2400 - level)
         if a["rotated"]:
             move(3, 90)
-        walls = [
-            (b.left - l / 2 - 30, b.low - w / 2 - 30, b.right + l / 2 + 30, b.high + w / 2 + 30)
-            for b in o.barriers
-        ]
+        walls = expanded_walls(o, l, w)
         path = route((2450, 500), (gx, gy), walls)
         detours += int(len(path) > 2)
         paths.append({"code": a["code"], "height": level, "points": [(2450, 500), *path]})

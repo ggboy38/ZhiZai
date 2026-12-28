@@ -71,6 +71,7 @@ def main():
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--count", type=int, default=100)
     parser.add_argument("--door-height", type=int)
+    parser.add_argument("--feed-lane", type=int, choices=(0, 1, 2), default=0)
     parser.add_argument("--gantry", action="store_true")
     parser.add_argument("--dock", action="store_true", help="R6 handoff and whole-truck loading")
     parser.add_argument(
@@ -82,6 +83,8 @@ def main():
     if args.pico:
         if args.photo:
             parser.error("--photo requires a desktop player")
+        args.dock = True
+    if args.feed_lane:
         args.dock = True
     if args.dock:
         args.gantry = True
@@ -112,16 +115,22 @@ def main():
                 time.sleep(0.05)
             sample = "gantry-sample" if args.gantry else "sample"
             order = call(f"{sample}?count={args.count}&seed={args.seed}")
+            if args.feed_lane:
+                order["feed_lane"] = args.feed_lane
             if args.door_height is not None:
                 order["vehicle"]["door_height"] = args.door_height
             key = call("confirm", order)["id"]
             kind = "gantry" if args.gantry else "bulk"
             endpoint = f"plans/{key}/" + ("gantry" if args.gantry else "queue")
             initial = call(endpoint)
+            if args.feed_lane:
+                assert initial["feed_lane"] == args.feed_lane
             jobs = initial["jobs" if args.gantry else "batches"]
             assert not initial.get("manual") and not any(b["done"] for b in jobs)
             for run in range(2):
                 log = Path("local-data", f"{kind}-{args.count}-{args.seed}-{run}.log").resolve()
+                if args.feed_lane:
+                    log = log.with_name(f"lane{args.feed_lane}-" + log.name)
                 log.parent.mkdir(exist_ok=True)
                 if args.pico:
                     log = log.with_name("pico-" + log.name)
@@ -181,6 +190,8 @@ def main():
                         for b in order["boxes"]
                     )
                     assert f"DOCK_RESULT rail={eligible} " in raw
+                    if args.feed_lane:
+                        assert f" lane={args.feed_lane} detours=" in raw
                     print("R6_OK", eligible)
                 if args.photo:
                     assert "PORTAL_RECEIPT T001" in raw and "Exception" not in raw
@@ -196,6 +207,8 @@ def main():
                     if args.pico:
                         assert raw.count("DOCK_RESTORE ") == (len(jobs) if run else 0)
                         assert status["done"] == [j["pallet"] for j in jobs]
+                        if args.feed_lane:
+                            assert "LAB_OK" in raw and "CARRY_OK" in raw
                         print("PICO_OK", run, key, status["verified"], len(status["done"]))
                     assert f"PORTAL_END {args.count}/{args.count}" in raw
                     assert raw.count("PORTAL_RECEIPT") == (len(jobs) if run == 0 else 0)

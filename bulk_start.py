@@ -61,10 +61,13 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--demo", type=int, choices=[100, 500])
     group.add_argument("--gantry", type=int, choices=[100, 500])
+    parser.add_argument("--feed-lane", type=int, choices=(0, 1, 2), default=0)
     parser.add_argument("--dock", action="store_true", help="Use R6 infeed for portal orders")
     parser.add_argument("--web-only", action="store_true", help="Print URL and serve without GUI")
     parser.add_argument("--pico", action="store_true", help="Send a confirmed portal plan over USB")
     args = parser.parse_args()
+    if args.feed_lane and not args.gantry:
+        parser.error("--feed-lane requires --gantry")
     if args.pico and (args.demo or args.web_only):
         parser.error("--pico requires a portal plan and interactive console")
     player = ROOT / "Windows/ZhiZai.exe"
@@ -100,6 +103,8 @@ def main():
                 sample = "gantry-sample" if args.gantry else "sample"
                 order = api(f"{sample}?count={args.demo or args.gantry}&seed=17")
                 order["reference"] = f"run-{args.demo or args.gantry}-{uuid.uuid4().hex[:12]}"
+                if args.feed_lane:
+                    order["feed_lane"] = args.feed_lane
                 key = api("confirm", order)["id"]
                 url += "?plan=" + key
             print("批量工作台", url, flush=True)
@@ -138,7 +143,7 @@ def main():
                                 input("在浏览器查看逐托进度。结束作业后在此按回车断开 > ")
                         elif queue["pending"]:
                             flag = "-gantry" if queue.get("kind") == "gantry" else "-bulk"
-                            if args.dock and flag == "-gantry":
+                            if (args.dock or queue.get("feed_lane")) and flag == "-gantry":
                                 flag = "-dock"
                             print("续作编号", key, flush=True)
                             process = subprocess.Popen(

@@ -1,4 +1,8 @@
-# 智载空间 v0.11.0
+# 智载空间 v0.12.0
+
+[订单工位、可达性与跨规格复用](docs/order-lab-012.md)
+
+双击 Lab500.cmd 或 PicoLab500.cmd 启动狭窄侧通道订单。Windows 按 L，PICO 从左手腕部菜单选 ROBOT LAB，复核当前订单的下一只六轴供料箱。离线主工作台的 ROBOT LAB 可切换四种布局，旧双箱基准保留在 BENCH TEST。
 
 [手动搬运示教、恢复和真机验收](docs/carry-011.md)
 

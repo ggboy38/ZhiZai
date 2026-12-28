@@ -9,7 +9,30 @@ namespace ZhiZai.Robotics
         readonly Transform root,bridge,slider,rod,pad;
         readonly Camera cam;
         readonly DockModel rail;
-        readonly Transform gate,aimSpot,landing;
+        readonly Transform gate,post,aimSpot,landing;
+        RailFeed inspectionFeed;
+        public void ShowLab(PortalOrder.Item item,int lane,RailSkill plan)
+        {
+            inspectionFeed=new RailFeed(item){obstruction=LabRoute.Gate(lane),sidePost=lane==2};
+            if(plan==null){path.enabled=false;return;}
+            var trial=new RailFeed(item){obstruction=inspectionFeed.obstruction,sidePost=inspectionFeed.sidePost};
+            trial.Begin(plan);
+            var points=new List<Vector3>();
+            for(int k=0;k<3000 && !trial.ready;k++)
+            {
+                var error=trial.Step();
+                if(error!=null)throw new System.InvalidOperationException(error);
+                if(trial.held)points.Add(trial.tcp.position);
+            }
+            path.positionCount=points.Count;
+            path.SetPositions(points.ToArray());
+            path.startColor=path.endColor=Color.green;
+            path.enabled=true;
+        }
+        public void HideLab()
+        {
+            inspectionFeed=null;path.enabled=false;path.positionCount=4;
+        }
         readonly LineRenderer path;
         public void PreviewRoute(float height,float side,bool valid)
         {
@@ -178,6 +201,8 @@ namespace ZhiZai.Robotics
                 IndustrialModel.Depot(root);
                 rail=new DockModel(root,v);
                 gate=Part(root,"Retractable barrier",RailFeed.RaisedGate.center,RailFeed.RaisedGate.size,"E73A24");
+                post=Part(root,"Side stop",LabRoute.Post.center,LabRoute.Post.size,Gold);
+                post.gameObject.SetActive(false);
                 gate.gameObject.SetActive(false);
                 aimSpot=Part(root,"Recommended grip",Vector3.zero,new Vector3(.032f,.003f,.032f),Mint,true);
                 aimSpot.gameObject.SetActive(false);
@@ -287,10 +312,17 @@ namespace ZhiZai.Robotics
             }
             if(gate)
             {
-                gate.gameObject.SetActive(cycle!=null && cycle.GateRaised);
-                if(cycle==null || !cycle.RouteHold)path.enabled=false;
+                var active=inspectionFeed!=null?inspectionFeed:cycle!=null && cycle.Active?cycle.feed:null;
+                gate.gameObject.SetActive(active!=null && active.obstruction.HasValue);
+                post.gameObject.SetActive(active!=null && active.sidePost);
+                if(gate.gameObject.activeSelf)
+                {
+                    var shape=active.obstruction.Value;
+                    gate.localPosition=shape.center;gate.localScale=shape.size;
+                }
+                if(inspectionFeed==null && (cycle==null || !cycle.RouteHold))path.enabled=false;
                 bool carry=cycle!=null && cycle.Carrying;
-                landing.gameObject.SetActive(carry);
+                landing.gameObject.SetActive(carry || inspectionFeed!=null);
                 if(carry)
                 {
                     var f=cycle.feed;
@@ -312,12 +344,17 @@ namespace ZhiZai.Robotics
                     aimSpot.GetComponent<Renderer>().sharedMaterial=f.AssistedTarget(out _,out _)?materials[Mint]:materials["E73A24"];
                 }
             }
-            if(cycle!=null && cycle.feed!=null)
+            if(inspectionFeed!=null)
+            {
+                rail.Draw(inspectionFeed);
+                boxes[m.index].localPosition=inspectionFeed.Center;
+            }
+            else if(cycle!=null && cycle.feed!=null)
             {
                 rail.Draw(cycle.feed);
                 if(cycle.Active)boxes[m.index].localPosition=cycle.feed.Center;
             }
-            if(cycle!=null && m.index<boxes.Count && !cycle.Active && !m.held &&
+            if(inspectionFeed==null && cycle!=null && m.index<boxes.Count && !cycle.Active && !m.held &&
                 RailFeed.Accepts(m.job.items[m.index]) && cycle.feed?.part.code!=m.job.items[m.index].code)
                 boxes[m.index].gameObject.SetActive(false);
             if(inspection!=0){PoseReview();return;}

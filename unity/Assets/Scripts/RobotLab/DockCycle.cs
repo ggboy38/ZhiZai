@@ -11,7 +11,16 @@ namespace ZhiZai.Robotics
         readonly RailLibrary library;
         public bool review;
         public CartonCase nextCase;
-        public int transfers,reuses;
+        public int transfers,reuses,lane,detours;
+        public bool blocked {get;private set;}
+        public bool CanInspect => Home && !Active && portal.index<portal.job.items.Length &&
+            supplied!=portal.index && RailFeed.Accepts(portal.job.items[portal.index]);
+        public void SetLane(int value)
+        {
+            if(Active)throw new InvalidOperationException("FINISH ACTIVE FEED");
+            LabRoute.Gate(value);
+            lane=value;blocked=false;
+        }
         public bool waiting,gateQueued,manual;
         public bool Carrying => trail!=null && Active && feed.stage==RailFeed.Stage.Lift && feed.held;
         System.Collections.Generic.List<Vector3> trail;
@@ -27,7 +36,7 @@ namespace ZhiZai.Robotics
         {
             if(!Carrying || !feed.AtLanding)return "LANDING ZONE";
             pending.carry=trail.ToArray();
-            if(!RailFeed.Probe(feed.part,pending,feed.obstruction))
+            if(!RailFeed.Probe(feed.part,pending,feed.obstruction,feed.sidePost))
             {
                 // An overlong or unreplayable demonstration still has to land and retreat safely.
                 if(feed.ValidateLanding()!=null)return "RETURN BLOCKED";
@@ -53,6 +62,7 @@ namespace ZhiZai.Robotics
 
         public Action<RailSkill> save;
         RailSkill pending;
+        public RailSkill approved;
         int supplied=-1;
         public DockCycle(PortalMotion p,RailLibrary book=null)
         {
@@ -87,6 +97,7 @@ namespace ZhiZai.Robotics
 
         public void Advance()
         {
+            if(blocked)return;
             if(portal.index<portal.job.items.Length && supplied!=portal.index && Home && !Active)
             {
                 var a=portal.job.items[portal.index];
@@ -97,17 +108,22 @@ namespace ZhiZai.Robotics
                         a=a.Sample(nextCase);nextCase=CartonCase.Normal;
                         waiting=true;
                     }
-                    feed=new RailFeed(a);
+                    if(lane==3){blocked=true;return;}
+                    feed=new RailFeed(a){obstruction=LabRoute.Gate(lane),sidePost=lane==2};
                     if(waiting)return;
-                    var skill=library.Match(a);
+                    bool authorized=approved!=null && approved.Fits(a) && LabRoute.Probe(a,approved,lane);
+                    var skill=authorized?approved:LabRoute.Find(a,library,lane);
+                    approved=null;
                     if(gateQueued && skill!=null && skill.carry!=null && skill.carry.Length>0)
                     {
                         if(!RailFeed.Probe(a,skill,RailFeed.RaisedGate))skill=null;
                         else {feed.obstruction=RailFeed.RaisedGate;gateQueued=false;}
                     }
-                    if(skill!=null){feed.Begin(skill);reuses++;}
-                    else if(review)return;
-                    else feed.Begin();
+                    if(skill==null && gateQueued)skill=LabRoute.Find(a,new RailLibrary(),lane);
+                    if(skill==null || (review && skill.generated && !authorized))return;
+                    feed.Begin(skill);
+                    if(!skill.generated)reuses++;
+                    if(skill.crossHeight>skill.lift || (lane!=0 && skill.carry!=null && skill.carry.Length>0))detours++;
                 }
                 else supplied=portal.index;
             }

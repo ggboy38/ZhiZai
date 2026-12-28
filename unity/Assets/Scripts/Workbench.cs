@@ -123,7 +123,11 @@ namespace ZhiZai
             AddButton("RELOAD", 4, ReloadPlan);
             var robot=Block("ROBOT LAB",new Vector3(.90f,2.31f,3.56f),
                 new Vector3(.70f,.15f,.06f),teal,transform,true);
-            robot.AddComponent<WorldButton>().Action=OpenRobot;
+            robot.AddComponent<WorldButton>().Action=OpenLab;
+            var test=Block("BENCH TEST",new Vector3(1.11f,1.15f,2.33f),
+                new Vector3(.57f,.14f,.07f),teal,transform,true);
+            test.AddComponent<WorldButton>().Action=OpenRobot;
+            Label("BENCH TEST",new Vector3(.88f,1.195f,2.29f),.052f,ink,test.transform,false);
             Label("ROBOT LAB",new Vector3(.66f,2.36f,3.52f),.062f,ink,transform);
         }
 
@@ -132,6 +136,20 @@ namespace ZhiZai
             var b=Block(caption,new Vector3(x,1.37f,1.75f),new Vector3(.64f,.14f,.07f),teal,transform,true);
             b.AddComponent<WorldButton>().Action=action;
             Label(caption,new Vector3(x-.23f,1.416f,1.708f),.051f,ink,b.transform,false);
+        }
+
+        private void OpenLab()
+        {
+            if(loading)return;
+            if(Application.platform==RuntimePlatform.Android)
+            {
+                dockLink=false;
+                ReadHeadsetLink();
+            }
+            string order=dockLink || (Application.platform!=RuntimePlatform.Android && planId.Trim().Length>0)
+                ?planId.Trim():"practice";
+            gameObject.SetActive(false);
+            new GameObject("Order Robot Lab").AddComponent<Robotics.PortalRunner>().OpenDock(this,server.Trim(),order,false,true);
         }
 
         internal void OpenDock(string id)
@@ -428,7 +446,10 @@ namespace ZhiZai
         {
             if (rig == null || rig.IsHeadset || smoke) return;
             GUILayout.BeginArea(new Rect(17, 15, Mathf.Min(Screen.width-34, 530), 158), GUI.skin.box);
-            if (GUILayout.Button("ROBOT LAB   /   6-AXIS WORKCELL")) OpenRobot();
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("ROBOT LAB   /   ORDER")) OpenLab();
+            if (GUILayout.Button("BENCH TEST   /   6-AXIS")) OpenRobot();
+            GUILayout.EndHorizontal();
             GUI.SetNextControlName("Endpoint");
             server = GUILayout.TextField(server, 200);
             GUI.SetNextControlName("PlanKey");

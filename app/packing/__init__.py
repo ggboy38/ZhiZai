@@ -61,6 +61,7 @@ class Barrier(StrictModel):
 
 class Order(StrictModel):
     gantry: bool = False
+    feed_lane: int = Field(default=0, ge=0, le=3)
     barriers: list[Barrier] = Field(
         default_factory=lambda: [Barrier(left=1480, right=1660, low=220, high=780)], max_length=6
     )
@@ -76,6 +77,8 @@ class Order(StrictModel):
         p = self.pallet
         if p.fixture and (p.length, p.width, p.deck) != (240, 460, 20):
             raise ValueError("工位托盘固定为 240 × 460 × 20 mm，请切换通用模式")
+        if self.feed_lane and not self.gantry:
+            raise ValueError("六轴通道只适用于龙门联机订单")
         if self.gantry:
             from app.packing.gantry import qualify
 
@@ -161,7 +164,7 @@ def grid(v, p):
     return v.length // dx, min(v.width, v.door_width or v.width) // dy, dx, dy
 
 
-def pack_stop(boxes, p, height, max_load, priority):
+def pack_stop(boxes, p, height, max_load, priority, allowed):
     """Guillotine-free corner candidates for the floor, centred support chains above it."""
     todo = sorted(boxes, key=lambda b: (-priority(b), -b.grams, -b.length * b.width, b.code))
     while todo:
@@ -182,7 +185,7 @@ def pack_stop(boxes, p, height, max_load, priority):
                     chosen = (b, x, y, b.length, b.width, False)
                 else:
                     for x, y in sorted(corners, key=lambda pt: (pt[1], pt[0]))[:128]:
-                        for l, w, r in rotations(b):
+                        for l, w, r in allowed[b.code]:
                             if x + l > p.length or y + w > p.width:
                                 continue
                             if all(
@@ -236,7 +239,7 @@ def pack_stop(boxes, p, height, max_load, priority):
                         continue
                     if p.fixture and c.grams > b.grams:
                         continue
-                    for ll, ww, turn in rotations(c):
+                    for ll, ww, turn in allowed[c.code]:
                         if ll <= l and ww <= w:
                             choices.append(
                                 (
@@ -324,11 +327,11 @@ def timeline(loaded, p):
     return steps
 
 
-def layout(o, priority):
+def layout(o, priority, allowed):
     v, p = o.vehicle, o.pallet
     rows, cols, dx, dy = grid(v, p)
     if o.gantry:
-        from app.packing.gantry import deck_limit
+        from app.packing.gantry import deck_limit, uses_rail
 
         height = deck_limit(o) - p.deck
     else:
@@ -347,7 +350,11 @@ def layout(o, priority):
             why = "含托超过可用高度（已预留 30 mm）" if o.gantry else "托板加货高超过限高"
         elif p.fixture and (b.length > p.length or b.width > 220):
             why = "超过双列工位尺寸"
-        elif not any(l <= p.length and w <= p.width for l, w, _ in rotations(b)):
+        elif o.gantry and o.feed_lane == 3 and uses_rail(b):
+            why = "六轴交接通道封闭，禁止派发"
+        elif not allowed[b.code]:
+            why = "龙门通道受阻，允许的纸箱朝向均无法通过"
+        elif not any(l <= p.length and w <= p.width for l, w, _ in allowed[b.code]):
             why = "底面超界"
         if why:
             missing.append({"code": b.code, "reason": why})
@@ -356,7 +363,7 @@ def layout(o, priority):
     pallets = []
     fleet = []
     for stop in sorted(groups, reverse=True):
-        formed = list(pack_stop(groups[stop], p, height, max_load, priority))
+        formed = list(pack_stop(groups[stop], p, height, max_load, priority, allowed))
         for t in sorted(formed, key=lambda a: -a["grams"]):
             for truck in fleet:
                 if (
@@ -389,6 +396,14 @@ def layout(o, priority):
 
 def solve(o):
     scores = []
+    allowed = {b.code: list(rotations(b)) for b in o.boxes}
+    if o.gantry:
+        from app.packing.gantry import reachable
+
+        sizes = {(l, w) for choices in allowed.values() for l, w, _ in choices}
+        valid = {(l, w) for l, w in sizes if reachable(o, l, w)}
+        for code, choices in allowed.items():
+            allowed[code] = [choice for choice in choices if choice[:2] in valid]
 
     def score(plan):
         return (
@@ -412,7 +427,7 @@ def solve(o):
         ("底面优先", lambda b: b.length * b.width),
         ("承载优先", lambda b: b.limit),
     ]:
-        candidate = layout(o, fn)
+        candidate = layout(o, fn, allowed)
         candidate["strategy"] = name
         scores.append(candidate)
     best = min(scores, key=score)

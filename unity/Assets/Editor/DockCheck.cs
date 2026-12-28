@@ -43,6 +43,21 @@ public static class DockCheck
             try
             {
                 var view=new PortalView(desk.transform,order,true){headset=true};
+                if(name=="DockPractice")
+                {
+                    var motion=new PortalMotion(order,0);
+                    view.cycle=new DockCycle(motion);
+                    view.StartJob(motion.job);
+                    for(int lane=0;lane<=3;lane++)
+                    {
+                        var plan=LabRoute.Find(first,baseline,lane);
+                        view.ShowLab(first,lane,plan);
+                        view.Draw(motion,false);
+                        view.HideLab();
+                        Require(motion.report.values.Count==0,"inspection moved");
+                    }
+                    Debug.Log("LAB_VIEW_OK 4 lanes");
+                }
                 view.Review(3);
                 for(int i=0;i<order.routes.Length;i++)
                 {

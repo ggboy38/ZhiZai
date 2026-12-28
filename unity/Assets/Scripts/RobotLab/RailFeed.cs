@@ -15,13 +15,15 @@ namespace ZhiZai.Robotics
         public int length,width,height,grams;
         public CartonCase training;
         public Vector3[] carry;
+        [NonSerialized] internal bool generated;
+        internal RailSkill Copy() => (RailSkill)MemberwiseClone();
         public float u,v,lift,spacing,crossHeight,side;
         public const string Version="r6-dual-infeed-1";
 
-        public bool Fits(Item a) => training==a.training && version==Version && (source=="vr" || source=="desktop") &&
+        public bool Fits(Item a) => training==a.training && version==Version && (source=="vr" || source=="desktop" || (generated && source=="planner")) &&
             !string.IsNullOrEmpty(carton) && grams>0 && grams<=6000 && Math.Abs((long)grams-a.grams)<=750 &&
             length>=160 && width>=160 && height>=80 && Mathf.Abs(length-a.FeedLength)<=100 &&
-            Mathf.Abs(width-a.FeedWidth)<=100 && Mathf.Abs(height-a.height)<=100 &&
+            Mathf.Abs(width-a.FeedWidth)<=100 && Mathf.Abs(height-a.height)<=(carry!=null && carry.Length>0?160:100) &&
             Mathf.Abs(u)<=.08f && Mathf.Abs(v)<=.04f && lift>=.075f && lift<=.112f &&
             crossHeight>=0 && crossHeight<=.195f && Mathf.Abs(side)<=.06f &&
             spacing>=.064f && spacing<=.116f && RailFeed.Accepts(a) &&
@@ -50,23 +52,12 @@ namespace ZhiZai.Robotics
         }
         public void Learn(RailSkill s)
         {
-            if(s==null || s.version!=RailSkill.Version)throw new InvalidDataException("INVALID R6 SKILL");
+            if(s==null || s.generated || s.version!=RailSkill.Version)throw new InvalidDataException("INVALID R6 SKILL");
             items.RemoveAll(old=>old.length==s.length && old.width==s.width &&
                 old.height==s.height && old.grams==s.grams && old.training==s.training);
             items.Insert(0,s);
         }
-        public RailSkill Match(Item a)
-        {
-            // Exact dimensions and load first, then the most recent compatible templates.
-            for(int pass=0;pass<2;pass++)
-                foreach(var s in items)
-                {
-                    bool exact=s.length==a.FeedLength && s.width==a.FeedWidth &&
-                        s.height==a.height && s.grams==a.grams;
-                    if(exact==(pass==0) && RailFeed.Probe(a,s))return s;
-                }
-            return null;
-        }
+        public RailSkill Match(Item a) => LabRoute.Match(a,this,0);
         internal void Save()
         {
             var temp=FileName+".tmp";
@@ -120,6 +111,7 @@ namespace ZhiZai.Robotics
             - Vector3.up*(part.height*.0005f);
         public float clearance {get;private set;}=.09f;
         public Bounds? obstruction;
+        public bool sidePost;
         Vector3 offset;
         int segment;
         public bool StartOfTransfer => stage==Stage.Transfer && segment==0 && slide==StartZ;
@@ -188,9 +180,10 @@ namespace ZhiZai.Robotics
             if(LinkHit(box) || Overlap(bar,box))return "ARM / CARTON";
             var post=new Bounds(origin+Vector3.up*.105f,new Vector3(.13f,.21f,.13f));
             if(Cell.Hits(links[1],links[2],.05f,post) || Overlap(box,post))return "SELF CONTACT";
-            for(int i=0;i<Obstacles.Length+(obstruction.HasValue?1:0);i++)
+            for(int i=0;i<Obstacles.Length+(obstruction.HasValue?1:0)+(sidePost?1:0);i++)
             {
-                var b=i<Obstacles.Length?Obstacles[i]:obstruction.Value;
+                var b=i<Obstacles.Length?Obstacles[i]:
+                    i==Obstacles.Length && obstruction.HasValue?obstruction.Value:LabRoute.Post;
                 if(LinkHit(b) || Overlap(bar,b) || Cell.Hits(links[2],point,.02f,b))return "ARM / FIXTURE";
                 if(Overlap(box,b))return "CARTON / FIXTURE";
             }
@@ -321,7 +314,7 @@ namespace ZhiZai.Robotics
             {
                 if(!skill.Fits(part))throw new InvalidOperationException("SKILL MISMATCH");
                 offset=new Vector3(skill.u*part.FeedLength,0,skill.v*part.FeedWidth)*.001f;
-                spacing=skill.spacing;clearance=skill.lift;reused=true;
+                spacing=skill.spacing;clearance=skill.lift;reused=!skill.generated;
                 if(skill.carry!=null && skill.carry.Length>0)replay=skill.carry;
             }
             else spacing=.096f;
@@ -385,11 +378,11 @@ namespace ZhiZai.Robotics
             return err;
         }
 
-        public static bool Probe(Item item,RailSkill skill,Bounds? barrier=null)
+        public static bool Probe(Item item,RailSkill skill,Bounds? barrier=null,bool sidePost=false)
         {
             if(skill==null || !skill.Fits(item))return false;
             if(skill.carry!=null && skill.carry.Length>2048)return false;
-            var trial=new RailFeed(item){obstruction=barrier};
+            var trial=new RailFeed(item){obstruction=barrier,sidePost=sidePost};
             trial.Begin(skill);
             for(int i=0;i<3000 && !trial.ready;i++)if(trial.Step()!=null)return false;
             return trial.ready;
