@@ -55,7 +55,7 @@ namespace ZhiZai.Robotics
             if(offline!=null)payload=Resources.Load<TextAsset>(offline).text;
             else using(var request=UnityWebRequest.Get(url))
             {
-                request.timeout=45;
+                request.timeout=xr && dock && !check?7:45;
                 yield return request.SendWebRequest();
                 if(request.result!=UnityWebRequest.Result.Success){Fail("ORDER UNAVAILABLE");yield break;}
                 payload=request.downloadHandler.text;
@@ -170,10 +170,11 @@ namespace ZhiZai.Robotics
             {
                 if(running && !paused && !capturing)
                 {
-                    accumulator+=Mathf.Min(.1f,Time.unscaledDeltaTime)*30*(cycle!=null && cycle.Preview?1:speed);
+                    accumulator+=Mathf.Min(.1f,Time.unscaledDeltaTime)*30*(cycle!=null && (cycle.Preview || cycle.Carrying)?1:speed);
                     while(accumulator>=1 && !motion.docked)
                     {
                         if(cycle!=null && cycle.RouteHold){accumulator=0;break;}
+                        if(cycle!=null && cycle.Carrying){DriveCarry();accumulator=0;break;}
                         if(cycle!=null && cycle.Preview){Guide();accumulator=0;break;}
                         Advance();accumulator--;
                     }

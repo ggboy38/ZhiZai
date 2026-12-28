@@ -14,6 +14,7 @@ namespace ZhiZai.Robotics
         public string version,source,carton;
         public int length,width,height,grams;
         public CartonCase training;
+        public Vector3[] carry;
         public float u,v,lift,spacing,crossHeight,side;
         public const string Version="r6-dual-infeed-1";
 
@@ -267,6 +268,52 @@ namespace ZhiZai.Robotics
             return skill.Fits(part)?skill:null;
         }
 
+        // Relative lateral displacement, height above the support and distance along the rail.
+        public const float Travel=EndZ-StartZ;
+        public Vector3 CarryPoint {get;private set;}
+        public bool AtLanding => Travel-CarryPoint.z<=.055f && CarryPoint.y<=.04f && Mathf.Abs(CarryPoint.x)<=.03f;
+        Vector3[] replay;
+        int cursor;
+
+        public Pose BoundGuide(Pose goal)
+        {
+            Vector3 d=goal.position-Pick;
+            d.x=Mathf.Clamp(d.x,-part.FeedLength*.00015f,part.FeedLength*.00015f);
+            d.z=Mathf.Clamp(d.z,-part.FeedWidth*.00015f,part.FeedWidth*.00015f);
+            d.y=Mathf.Clamp(d.y,.025f,.119f);
+            return new Pose(Pick+d,Quaternion.RotateTowards(Facing,goal.rotation,12));
+        }
+        public Vector3 BoundCarry(Vector3 p) => new Vector3(Mathf.Clamp(p.x,-.055f,.055f),
+            Mathf.Clamp(p.y,0,Mathf.Min(.195f,.889f-Pick.y)),Mathf.Clamp(p.z,0,Travel));
+        internal string Follow(Vector3 goal)
+        {
+            if(!held || stage!=Stage.Lift || !(Vector3.Distance(goal,BoundCarry(goal))<.00001f))
+                return "CARRY LIMIT";
+            float speed=part.training==CartonCase.Fragile?.007f:.014f;
+            var next=Vector3.MoveTowards(CarryPoint,goal,speed);
+            if(next.y<.045f && next.z>.055f && next.z<Travel-.055f)return "LIFT FIRST";
+            var pos=Vector3.Lerp(Pick,Place,next.z/Travel)+offset+new Vector3(next.x,next.y,0);
+            var error=Move(new Pose(pos,Facing),StartZ+next.z);
+            if(error==null)CarryPoint=next;
+            return error;
+        }
+        internal string ValidateLanding()
+        {
+            var trial=(RailFeed)MemberwiseClone();
+            trial.Land();
+            for(int i=0;i<500 && !trial.ready;i++)
+            {
+                string reason=trial.Step();
+                if(reason!=null)return reason;
+            }
+            return trial.ready?null:"RETURN TIMEOUT";
+        }
+        internal void Land()
+        {
+            if(!held || !AtLanding || stage!=Stage.Lift)throw new InvalidOperationException("LANDING ZONE");
+            stage=Stage.Lower;
+        }
+
         public void Begin(RailSkill skill=null)
         {
             if(stage!=Stage.Ready)throw new InvalidOperationException("ALREADY STARTED");
@@ -275,6 +322,7 @@ namespace ZhiZai.Robotics
                 if(!skill.Fits(part))throw new InvalidOperationException("SKILL MISMATCH");
                 offset=new Vector3(skill.u*part.FeedLength,0,skill.v*part.FeedWidth)*.001f;
                 spacing=skill.spacing;clearance=skill.lift;reused=true;
+                if(skill.carry!=null && skill.carry.Length>0)replay=skill.carry;
             }
             else spacing=.096f;
             crossHeight=Mathf.Max(clearance,skill==null?0:skill.crossHeight);
@@ -294,6 +342,17 @@ namespace ZhiZai.Robotics
                 var problem=Collision(tcp,slide,joints);
                 if(problem!=null)return problem;
                 if(++dwell==(part.training==CartonCase.Fragile?18:9)){dwell=0;held=acquire;stage++;}
+                return null;
+            }
+            if(stage==Stage.Lift && replay!=null)
+            {
+                string reason=Follow(replay[cursor]);
+                if(reason!=null)return reason;
+                if(CarryPoint==replay[cursor] && ++cursor==replay.Length)
+                {
+                    if(!AtLanding)return "INCOMPLETE CARRY";
+                    Land();
+                }
                 return null;
             }
             Vector3 up=Vector3.up*clearance;
@@ -326,12 +385,13 @@ namespace ZhiZai.Robotics
             return err;
         }
 
-        public static bool Probe(Item item,RailSkill skill)
+        public static bool Probe(Item item,RailSkill skill,Bounds? barrier=null)
         {
             if(skill==null || !skill.Fits(item))return false;
-            var trial=new RailFeed(item);
+            if(skill.carry!=null && skill.carry.Length>2048)return false;
+            var trial=new RailFeed(item){obstruction=barrier};
             trial.Begin(skill);
-            for(int i=0;i<700 && !trial.ready;i++)if(trial.Step()!=null)return false;
+            for(int i=0;i<3000 && !trial.ready;i++)if(trial.Step()!=null)return false;
             return trial.ready;
         }
     }

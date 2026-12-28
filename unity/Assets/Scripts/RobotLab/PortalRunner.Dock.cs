@@ -29,10 +29,10 @@ namespace ZhiZai.Robotics
             var label=new GameObject("Error",typeof(TextMesh)).GetComponent<TextMesh>();
             label.transform.SetParent(camera,false);
             label.transform.localPosition=Vector3.forward*1.5f;
-            label.font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            label.font=Resources.Load<Font>("DepotCN");
             label.GetComponent<MeshRenderer>().sharedMaterial=label.font.material;
             label.fontSize=48;label.characterSize=.085f;label.anchor=TextAnchor.MiddleCenter;
-            label.text=reason+"   /   Y  BACK";
+            label.text=reason=="ORDER UNAVAILABLE"?"订单连接失败    请检查电脑服务和 USB\nA 重读连接    B 离线练习    Y 返回":reason+"   /   Y 返回";
         }
         public void OpenDock(Workbench owner,string endpoint,string id,bool deviceCheck=false)
         {
@@ -42,6 +42,9 @@ namespace ZhiZai.Robotics
             paused=xr;speed=xr?2:6;
             try {library=smoke && !deviceCheck?new RailLibrary():RailLibrary.Read();}
             catch(Exception e){Fail(e.Message);return;}
+#if DEVELOPMENT_BUILD
+            if(deviceCheck)CarryCheck.Run();
+#endif
             applicationFocus=true;
             Bind(endpoint,id,smoke);
         }
@@ -57,7 +60,7 @@ namespace ZhiZai.Robotics
         {
             // Freeze immediately. A transient invalid sample cannot move or confirm the robot.
             clutch.Release();confirm=false;accumulator=0;ResetConsole();
-            if(missingSince<0)missingSince=Time.unscaledTime;
+            if(missingSince<0){missingSince=Time.unscaledTime;Debug.Log("DOCK_INPUT_GAP");}
             if(Time.unscaledTime-missingSince>.2f || !armed)
                 return TrackingBlocked("WAKE RIGHT CONTROLLER");
             return true;
@@ -75,7 +78,7 @@ namespace ZhiZai.Robotics
         void OnApplicationPause(bool sleep)
         {
             applicationFocus=!sleep;
-            if(sleep && dock)Disarm();
+            if(sleep && dock){Debug.Log("DOCK_SLEEP");Disarm();}
         }
         void Disarm()
         {
@@ -127,7 +130,7 @@ namespace ZhiZai.Robotics
         }
         void SaveSkill(RailSkill value)
         {
-            try {library.Save();hint="SAVED  "+value.carton;Debug.Log("DOCK_SKILL "+JsonUtility.ToJson(value));}
+            try {library.Save();hint="SAVED  "+value.carton;Debug.Log($"DOCK_SKILL {value.carton} source={value.source} points={value.carry?.Length}");}
             catch(Exception e){hint="SESSION ONLY";Debug.LogWarning(e.Message);}
         }
         void Advance()
@@ -145,6 +148,11 @@ namespace ZhiZai.Robotics
             }
             if(cycle.Active && !held && cycle.feed.held)
             {
+                if(cycle.Carrying)
+                {
+                    clutch.Release();carryError=null;grip=false;confirm=false;accumulator=1;
+                    Debug.Log("DOCK_CARRY_START "+cycle.feed.part.code);
+                }
                 hint="SEALED / LIFT";Pulse(.35f);
                 Debug.Log("DOCK_SEALED "+cycle.feed.part.code);
             }
@@ -162,7 +170,7 @@ namespace ZhiZai.Robotics
         }
         void Teach()
         {
-            if(cycle==null || complete || fault!=null || cycle.RouteHold)return;
+            if(cycle==null || complete || fault!=null || cycle.RouteHold || cycle.Carrying)return;
             if(cycle.Preview)
             {
                 aligned=confirm=false;clutch.Release();noticeUntil=0;hint="RECENTER";
@@ -203,6 +211,7 @@ namespace ZhiZai.Robotics
             if(confirm && aligned)
             {
                 clutch.Release();
+                cycle.manual=offline=="DockPractice" || queueTeach;
                 var result=cycle.Assist(xr?"vr":"desktop");
                 hint="ALIGNING CUPS";
                 if(result!=null){confirm=false;Notice(result=="B TO RECENTER"?result:result+" / B RESET");}
@@ -210,6 +219,7 @@ namespace ZhiZai.Robotics
                 return;
             }
             var gap=aligned?Mathf.Clamp(f.spacing+adjust*.0008f,.064f,.116f):Mathf.MoveTowards(f.spacing,.096f,.001f);
+            if(aligned)target=f.BoundGuide(target);
             var error=f.Guide(target,gap);
             if(error!=null)
             {
@@ -219,6 +229,40 @@ namespace ZhiZai.Robotics
             else if(Time.unscaledTime>=noticeUntil)
                 hint=!aligned?"ALIGNING":f.AssistedTarget(out _,out _)?"TRIGGER TO TEST":"B TO RECENTER";
         }
+        string carryError;
+        void DriveCarry()
+        {
+            if(station!=0 || (xr && !grip)){clutch.Release();return;}
+            var f=cycle.feed;
+            var p=f.CarryPoint;
+            Vector3 target;
+            if(xr)
+            {
+                var scaled=new Pose(Vector3.Scale(hand.position,new Vector3(.35f,1,3.6f)),hand.rotation);
+                target=clutch.Map(scaled,new Pose(p,Quaternion.identity)).position;
+            }
+            else
+            {
+                float Axis(KeyCode a,KeyCode b)=>(Input.GetKey(a)?1:0)-(Input.GetKey(b)?1:0);
+                target=p+new Vector3(Axis(KeyCode.D,KeyCode.A)*.003f,Axis(KeyCode.E,KeyCode.Q)*.005f,
+                    Axis(KeyCode.W,KeyCode.S)*.013f);
+            }
+            if(target==p)return;
+            string err=cycle.Drag(target);
+            if(err!=null && target.y>p.y+.001f)
+                err=cycle.Drag(new Vector3(p.x,target.y,p.z));
+            if(err!=null && err!=carryError){Pulse(.6f);Debug.Log("DOCK_CARRY_STOP "+err);}
+            carryError=err;
+        }
+        void TryDrop()
+        {
+            carryError=cycle.Drop();
+            Pulse(carryError==null?.3f:.7f);
+            if(carryError==null){clutch.Release();grip=false;Debug.Log("DOCK_LAND "+cycle.feed.part.code);}
+            else Debug.Log("DOCK_DROP_REFUSED "+carryError);
+        }
+        public static bool ResumeSample(bool priorGrip,bool g,bool t,bool a,bool b) =>
+            (!g || priorGrip) && !t && !a && !b;
         public static bool Button(bool wasDown,float value) => value>=(wasDown ? .22f : .48f);
         static bool ReadButton(InputDevice device,InputFeatureUsage<float> axis,InputFeatureUsage<bool> button,
             bool wasDown,out bool pressed)
@@ -248,13 +292,35 @@ namespace ZhiZai.Robotics
                 if(Input.GetKeyDown(KeyCode.P))paused=!paused;
                 if(Input.GetKeyDown(KeyCode.T))Teach();
                 if(Input.GetKeyDown(KeyCode.R))ToggleReview();
-                if(!paused && cycle!=null && cycle.Preview && Input.GetKeyDown(KeyCode.Return))confirm=true;
+                if(!paused && Input.GetKeyDown(KeyCode.Return))
+                {
+                    if(cycle.Carrying)TryDrop();
+                    else if(cycle.Preview)confirm=true;
+                }
                 return false;
             }
             var left=InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
             left.TryGetFeatureValue(CommonUsages.secondaryButton,out bool y);
             if(y && !wasY){CloseDock();return true;}wasY=y;
-            if(!origin)return false;
+            if(!origin)
+            {
+                if(fault=="ORDER UNAVAILABLE" && bench)
+                {
+                    var controls=InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+                    if(controls.TryGetFeatureValue(CommonUsages.primaryButton,out bool again) &&
+                       controls.TryGetFeatureValue(CommonUsages.secondaryButton,out bool practice))
+                    {
+                        if(armed && again!=practice)
+                        {
+                            CloseDock();
+                            if(practice)bench.OpenDock("practice");else bench.ReloadDock();
+                            return true;
+                        }
+                        armed=!again && !practice;
+                    }
+                }
+                return false;
+            }
             if(!applicationFocus || !windowFocus)return TrackingBlocked("APP PAUSED");
             if(!PoseOf(InputDevices.GetDeviceAtXRNode(XRNode.Head),out var head))
                 return TrackingBlocked("HEAD TRACKING LOST");
@@ -274,8 +340,10 @@ namespace ZhiZai.Robotics
                 return MissingHand();
             if(missingSince>=0)
             {
+                Debug.Log($"DOCK_REACQUIRED ms={(Time.unscaledTime-missingSince)*1000:F0}");
                 missingSince=-1;wasT=t;wasA=a;wasB=b;
-                if(armed && (g || t || a || b))return TrackingBlocked("RELEASE RIGHT BUTTONS");
+                // A brief gap cancels the old reference. Re-grip at the current pose, never apply a stale delta.
+                if(armed && !ResumeSample(grip,g,t,a,b))return TrackingBlocked("RELEASE RIGHT BUTTONS");
             }
             right.TryGetFeatureValue(CommonUsages.primary2DAxisClick,out bool reviewKey);
             if(!armed)
@@ -312,6 +380,7 @@ namespace ZhiZai.Robotics
             if(b && !wasB && !g)Teach();
             grip=g;
             if(!g)clutch.Release();
+            if(t && !wasT && station==0 && !paused && cycle!=null && cycle.Carrying && !g)TryDrop();
             if(t && !wasT && station==0 && !paused && cycle!=null && cycle.Preview)
             {
                 confirm=true;Debug.Log("DOCK_TRIGGER "+cycle.feed.part.code);

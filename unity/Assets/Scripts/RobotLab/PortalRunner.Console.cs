@@ -70,15 +70,35 @@ namespace ZhiZai.Robotics
         {
             string bottom=$"{verified}/{total} 箱    {speed}x    X 换位    Y 返回";
             if(fault!=null)return "作业停止\n"+fault+"\nY 返回";
-            if(blockedBy!=null)return "跟踪暂停    请唤醒手柄\n松开按键后按 A 继续";
+            if(blockedBy!=null)
+            {
+                string reason=blockedBy=="RELEASE RIGHT BUTTONS"?"请松开右手侧握、扳机和按键":
+                    blockedBy=="HEAD TRACKING LOST"?"头显跟踪中断":blockedBy=="APP PAUSED"?"程序失去焦点":"右手跟踪中断    请唤醒手柄";
+                return reason+"\n恢复后按 A 继续";
+            }
             if(status=="CONNECTION LOST")return "回执中断\n恢复连接后按 A 重试";
             if(station>=3)return view.AuditInfo()+(station==3?
                 "\nA 换站   B 换车   右扳机 分解   X 返回":"\nA 换站    B 换车    X 返回");
             if(complete)return $"整单完成    {verified} 箱\n地轨 {railCount} 箱    复用 {reusedCount} 次\nY 返回";
             if(menuOpen)return "腕部菜单\n左摇杆选择   右扳机确认";
-            if(paused)return "已暂停    A 运行    B 示教\n"+
+            if(paused && cycle!=null && cycle.Carrying)return "持箱暂停    A 继续\n松开侧握不会掉箱";
+            if(paused)return "已暂停    A 自动    B 搬运示教\n"+
                 (gateNext?"已预约挡板演练":sample!=CartonCase.Normal?"下一箱    "+cases[(int)sample]:"按右摇杆    新箱复核 "+(review?"开":"关"))+
                 "\n左扳机 菜单    X 换位    Y 返回";
+            if(cycle!=null && cycle.Carrying)
+            {
+                if(station!=0)return "持箱等待    按 X 返回供料工位";
+                var f=cycle.feed;
+                var p=f.CarryPoint;
+                float left=RailFeed.Travel-p.z;
+                string action=f.AtLanding?(xr?"松开侧握    扣右扳机放箱":"回车放箱"):
+                    carryError=="RETURN BLOCKED"?"回程受阻    调整落点":
+                    carryError=="CARTON / FIXTURE" || carryError=="LIFT FIRST"?"遇阻    先向上提箱":
+                    left>.055f?p.y<(cycle.GateRaised?.14f:.065f)?"先抬高箱子":"向前送至绿色交接区":
+                    Mathf.Abs(p.x)>.03f?p.x>0?"向左微调":"向右微调":"缓慢下放到台面";
+                return $"已吸合    抬高 {p.y*1000:F0} mm    剩余 {left*1000:F0} mm\n{action}\n"+
+                    (xr?"按住右侧握搬运    松开悬停":"E 提升   Q 下放   W 前进   S 后退");
+            }
             if(cycle!=null && cycle.RouteHold)
             {
                 if(station!=0)return "搬运受阻    已持箱\n按 X 返回供料工位接管";
@@ -132,7 +152,7 @@ namespace ZhiZai.Robotics
         {
             if(code<5){Go(code);return;}
             if(code==5)ToggleReview();
-            if(code==6 && offline!=null && !cycle.RouteHold && !complete)
+            if(code==6 && offline!=null && !cycle.Carrying && !cycle.RouteHold && !complete)
                 gateNext=cycle.gateQueued=!gateNext;
             if(code==7 && station<3)Teach();
             if(code==8 && offline!=null && !complete)
@@ -184,7 +204,7 @@ namespace ZhiZai.Robotics
             left.TryGetFeatureValue(CommonUsages.triggerButton,out bool show);
             left.TryGetFeatureValue(CommonUsages.primary2DAxis,out var stick);
             left.TryGetFeatureValue(CommonUsages.gripButton,out bool grab);
-            if(valid && show)
+            if(valid && show && !g && !routeDrag)
             {
                 if(!menuOpen)
                 {
@@ -253,7 +273,7 @@ namespace ZhiZai.Robotics
                 else if(t && !wasT)Route(routeHeight,routeSide,true);
                 return true;
             }
-            if(station<2 && valid && !g && !t && !cycle.Preview && !cycle.RouteHold)
+            if(station<2 && valid && !g && !t && !cycle.Preview && !cycle.RouteHold && !cycle.Carrying)
             {
                 if(stick.y>.7f)
                 {
@@ -290,11 +310,11 @@ namespace ZhiZai.Robotics
             GUI.color=Color.white;
             string prompt=station>=3?view.AuditInfo()+"\nN 换站   V 换车   F 分解   M 沙盘":
                 cycle.RouteHold?$"搬运受阻   提升 {routeHeight*1000:F0} mm\n方向键调路径    回车复验\n"+(routeReason==null?"路径可用":"请提高越障点或减小横移"):
-                cycle.Preview?PanelText():
+                cycle.Preview || cycle.Carrying?PanelText():
                 $"验收 {verified}/{total} 箱    {speed}x    "+(paused?"已暂停":complete?"完成":"运行中")+
                 $"\n{status}\n地轨 {railCount+(complete?0:cycle.transfers)} 箱    复用 {reusedCount+(complete?0:cycle.reuses)} 次";
             GUI.Label(new Rect(32,61,312,82),fault??prompt,text);
-            GUI.Label(new Rect(32,140,308,34),station>=3?"按住右键旋转   滚轮缩放":cycle.Preview?"WASD 移动   [ ] 间距   回车试抓":"T 预约示教     G 挡板演练    R 复核",text);
+            GUI.Label(new Rect(32,140,308,34),station>=3?"按住右键旋转   滚轮缩放":cycle.Carrying?"A / D 横移    到位后回车放箱":cycle.Preview?"WASD 移动   [ ] 间距   回车试抓":"T 预约示教     G 挡板演练    R 复核",text);
             GUILayout.BeginArea(new Rect(16,Screen.height-62,Screen.width-32,50));
             GUILayout.BeginHorizontal();
             bool Press(string caption)=>GUILayout.Button(caption,button,GUILayout.Height(41));

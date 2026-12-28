@@ -12,7 +12,32 @@ namespace ZhiZai.Robotics
         public bool review;
         public CartonCase nextCase;
         public int transfers,reuses;
-        public bool waiting,gateQueued;
+        public bool waiting,gateQueued,manual;
+        public bool Carrying => trail!=null && Active && feed.stage==RailFeed.Stage.Lift && feed.held;
+        System.Collections.Generic.List<Vector3> trail;
+        public string Drag(Vector3 goal)
+        {
+            if(!Carrying)return "NOT CARRYING";
+            var before=feed.CarryPoint;
+            string error=feed.Follow(feed.BoundCarry(goal));
+            if(error==null && before!=feed.CarryPoint && trail.Count<=2048)trail.Add(feed.CarryPoint);
+            return error;
+        }
+        public string Drop()
+        {
+            if(!Carrying || !feed.AtLanding)return "LANDING ZONE";
+            pending.carry=trail.ToArray();
+            if(!RailFeed.Probe(feed.part,pending,feed.obstruction))
+            {
+                // An overlong or unreplayable demonstration still has to land and retreat safely.
+                if(feed.ValidateLanding()!=null)return "RETURN BLOCKED";
+                Debug.LogWarning("DOCK_NO_SAVE invalid carry");
+                pending=null;
+            }
+            trail=null;
+            feed.Land();
+            return null;
+        }
         public bool RouteHold {get;private set;}
         public bool GateRaised => Active && feed.obstruction.HasValue;
         public string ResumeRoute(float height,float shift,string source)
@@ -55,6 +80,7 @@ namespace ZhiZai.Robotics
             var candidate=feed.Record(source);
             if(candidate==null || !RailFeed.Probe(feed.part,candidate))return "CHECK GAP / LIFT / TILT";
             pending=candidate;
+            if(manual)trail=new System.Collections.Generic.List<Vector3>();
             feed.Begin(candidate);waiting=false;
             return null;
         }
@@ -74,6 +100,11 @@ namespace ZhiZai.Robotics
                     feed=new RailFeed(a);
                     if(waiting)return;
                     var skill=library.Match(a);
+                    if(gateQueued && skill!=null && skill.carry!=null && skill.carry.Length>0)
+                    {
+                        if(!RailFeed.Probe(a,skill,RailFeed.RaisedGate))skill=null;
+                        else {feed.obstruction=RailFeed.RaisedGate;gateQueued=false;}
+                    }
                     if(skill!=null){feed.Begin(skill);reuses++;}
                     else if(review)return;
                     else feed.Begin();
@@ -83,7 +114,7 @@ namespace ZhiZai.Robotics
             if(Active)
             {
                 if(!Home)throw new InvalidOperationException("HANDOFF INTERLOCK");
-                if(Preview || RouteHold)return;
+                if(Preview || RouteHold || Carrying)return;
                 if(gateQueued && feed.StartOfTransfer &&
                     !feed.obstruction.HasValue)
                 {
@@ -98,6 +129,7 @@ namespace ZhiZai.Robotics
                 }
                 var error=feed.Step();
                 if(error!=null)throw new InvalidOperationException(feed.part.code+" "+error);
+                if(Carrying && gateQueued){gateQueued=false;feed.obstruction=RailFeed.RaisedGate;}
                 if(feed.ready)
                 {
                     transfers++;supplied=portal.index;

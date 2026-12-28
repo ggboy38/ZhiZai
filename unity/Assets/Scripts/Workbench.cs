@@ -134,7 +134,7 @@ namespace ZhiZai
             Label(caption,new Vector3(x-.23f,1.416f,1.708f),.051f,ink,b.transform,false);
         }
 
-        private void OpenDock(string id)
+        internal void OpenDock(string id)
         {
             if(loading)return;
             gameObject.SetActive(false);
@@ -334,7 +334,7 @@ namespace ZhiZai
             }
         }
 
-        private void ReloadDock()
+        internal void ReloadDock()
         {
             dockLink=false;
             ReadHeadsetLink();

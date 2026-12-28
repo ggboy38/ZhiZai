@@ -33,6 +33,7 @@ public static class DockCheck
 
     public static void Run()
     {
+        CarryCheck.Run();
         var baseline=new RailLibrary();
         foreach(string name in new[]{"DockPractice","DockFleet"})
         {

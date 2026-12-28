@@ -9,7 +9,7 @@ namespace ZhiZai.Robotics
         readonly Transform root,bridge,slider,rod,pad;
         readonly Camera cam;
         readonly DockModel rail;
-        readonly Transform gate,aimSpot;
+        readonly Transform gate,aimSpot,landing;
         readonly LineRenderer path;
         public void PreviewRoute(float height,float side,bool valid)
         {
@@ -181,6 +181,13 @@ namespace ZhiZai.Robotics
                 gate.gameObject.SetActive(false);
                 aimSpot=Part(root,"Recommended grip",Vector3.zero,new Vector3(.032f,.003f,.032f),Mint,true);
                 aimSpot.gameObject.SetActive(false);
+                landing=Group(root,"Landing zone",new Vector3(2.45f,RailFeed.Table+.005f,RailFeed.EndZ));
+                for(int i=-1;i<=1;i+=2)
+                {
+                    Part(landing,"Side",new Vector3(.32f*i,0,0),new Vector3(.018f,.006f,.58f),Mint);
+                    Part(landing,"Edge",new Vector3(0,0,.28f*i),new Vector3(.64f,.006f,.018f),Mint);
+                }
+                landing.gameObject.SetActive(false);
                 path=Group(root,"Proposed path",Vector3.zero).gameObject.AddComponent<LineRenderer>();
                 path.sharedMaterial=Resources.Load<Material>("Pointer");
                 path.startWidth=path.endWidth=.012f;path.positionCount=4;path.enabled=false;
@@ -282,6 +289,19 @@ namespace ZhiZai.Robotics
             {
                 gate.gameObject.SetActive(cycle!=null && cycle.GateRaised);
                 if(cycle==null || !cycle.RouteHold)path.enabled=false;
+                bool carry=cycle!=null && cycle.Carrying;
+                landing.gameObject.SetActive(carry);
+                if(carry)
+                {
+                    var f=cycle.feed;
+                    path.enabled=true;
+                    path.startColor=path.endColor=f.AtLanding?Color.green:Color.cyan;
+                    var bottom=f.Center-Vector3.up*f.part.height*.0005f;
+                    path.SetPosition(0,bottom);
+                    path.SetPosition(1,new Vector3(bottom.x,landing.position.y,bottom.z));
+                    path.SetPosition(2,landing.position);
+                    path.SetPosition(3,landing.position+Vector3.up*.06f);
+                }
                 bool teach=cycle!=null && cycle.Preview;
                 aimSpot.gameObject.SetActive(teach);
                 if(teach)
@@ -298,7 +318,7 @@ namespace ZhiZai.Robotics
                 if(cycle.Active)boxes[m.index].localPosition=cycle.feed.Center;
             }
             if(cycle!=null && m.index<boxes.Count && !cycle.Active && !m.held &&
-                RailFeed.Accepts(m.job.items[m.index]) && cycle.feed?.part!=m.job.items[m.index])
+                RailFeed.Accepts(m.job.items[m.index]) && cycle.feed?.part.code!=m.job.items[m.index].code)
                 boxes[m.index].gameObject.SetActive(false);
             if(inspection!=0){PoseReview();return;}
             if(headset)return;
