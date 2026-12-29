@@ -31,6 +31,34 @@ public static class DockCheck
         finally{UnityEngine.Object.DestroyImmediate(root);}
     }
 
+    static void DirectCheck(PortalOrder order)
+    {
+        for(int scenario=0;scenario<3;scenario++)
+        {
+            var sim=new DirectLoad(order,1,scenario);
+            if(scenario==2)
+            {
+                Require(sim.Finished && sim.reason=="进出路径受阻" && sim.Count==0 && sim.pose.joints==null,"low door");
+                Debug.Log("DIRECT_BLOCKED no dispatch");continue;
+            }
+            Require(!sim.Finished && sim.skipped==scenario,"slot "+sim.reason);
+            Require(Mathf.Abs(sim.clearance-(scenario==0?.46f:.535f))<.0001f,"barrier");
+            int steps=0;
+            while(!sim.Finished && steps++<40000)
+            {
+                var last=sim.pose;
+                sim.Step();
+                Require(Arm.Legal(sim.pose.joints) && Vector3.Distance(last.tip,sim.pose.tip)<.021f,"direct jump");
+                if(sim.pose.held)
+                    Require(Vector3.Distance(sim.pose.center+Vector3.up*sim.boxes[sim.Count].height*.0005f,sim.pose.tip)<.0002f,"lost seal");
+            }
+            Require(sim.Count==15-scenario && sim.reason=="本列已满","direct count "+sim.Count+" "+sim.reason);
+            Require(sim.placed[0].center.z>8 && sim.placed[sim.Count-1].center.z<.6f,"longitudinal");
+            Require(order.jobs[0].done==false && !order.jobs[0].started,"trial changed order");
+            Debug.Log($"DIRECT_OK scenario={scenario} count={sim.Count} ticks={steps} first={sim.placed[0].center.z} last={sim.placed[sim.Count-1].center.z}");
+        }
+    }
+
     public static void Run()
     {
         CarryCheck.Run();
@@ -45,6 +73,16 @@ public static class DockCheck
                 var view=new PortalView(desk.transform,order,true){headset=true};
                 if(name=="DockPractice")
                 {
+                    DirectCheck(order);
+                    var trial=view.OpenBay(1,0);
+                    while(!trial.pose.held)trial.Step();
+                    trial.reserveNext=true;
+                    while(trial.Count==0)trial.Step();
+                    view.DrawBay(trial,true);
+                    Require(trial.reserved.Count==1 && Mathf.Abs(trial.goal-7.68f)<.001f,"reserved slot");
+                    view.OpenBay(1,2);
+                    view.CloseBay();
+                    Debug.Log("DIRECT_RESERVED_OK");
                     var motion=new PortalMotion(order,0);
                     view.cycle=new DockCycle(motion);
                     view.StartJob(motion.job);
@@ -57,6 +95,7 @@ public static class DockCheck
                         Require(motion.report.values.Count==0,"inspection moved");
                     }
                     Debug.Log("LAB_VIEW_OK 4 lanes");
+                    PalletSwap(view,desk.transform,order);
                 }
                 view.Review(3);
                 for(int i=0;i<order.routes.Length;i++)
@@ -199,5 +238,67 @@ public static class DockCheck
             Require(box==order.count && rail==taught+matched && reuse>0 && deepest<-8000,"totals");
             Debug.Log($"RAIL_OK {name} boxes={box} pallets={order.jobs.Length} R6={rail} reuse={reuse} dx={deepest} portalTicks={steps}");
         }
+    }
+
+    static void PalletSwap(PortalView view,Transform root,PortalOrder order)
+    {
+        view.heading=24;
+        view.scale=1.2f;
+        view.Review(3);
+        var load=root.Find("Plan review/Body");
+        var first=load.Find("T001");
+        var second=load.Find("T002");
+        Vector3 start=first.localPosition,end=second.localPosition;
+        Vector3 hand=first.TransformPoint(new Vector3(.6f,2,.5f));
+        Require(view.SuggestSwap() && view.MaxReviewOffset()<view.Before,"recommended swap");
+        view.EndSwap(false);
+        Require(!view.HasSwap && Mathf.Abs(view.MaxReviewOffset()-349.562f)<.01f,"undo suggestion");
+        var ray=new Ray(hand,Vector3.down);
+        var pointer=root.Find("Plan review/Pallet pointer").GetComponent<LineRenderer>();
+        Require(Mathf.Abs(view.MaxReviewOffset()-349.562f)<.01f,"baseline max offset");
+        view.AimPallet(new Ray(hand,Vector3.up));
+        Require(pointer.enabled && Vector3.Distance(pointer.GetPosition(1),hand+Vector3.up*3)<.01f &&
+            !view.GrabPallet(hand),"visible pointer before target acquisition");
+        view.AimPallet(ray);
+        Require(pointer.enabled && pointer.GetPosition(1).y>PortalView.Table.y &&
+            view.GrabPallet(hand) && !pointer.enabled,"pointer hits and picks from transformed desk");
+        view.DragPallet(hand+load.TransformVector(new Vector3(0,0,.4f)));
+        Require(view.ReviewOffset(0)<209f && !view.ReleasePallet(),"live offset and invalid release");
+        Require(Mathf.Abs(view.ReviewOffset(0)-209.013f)<.01f,"invalid release restores offset");
+        view.Review(3);
+        view.AimPallet(ray);
+        Require(view.GrabPallet(hand),"pick after rollback");
+        view.DragPallet(hand+load.TransformVector(end-start));
+        Require(Mathf.Abs(view.ReviewOffset(0)-98.216f)<.01f,"candidate offset");
+        view.CancelPallet();
+        Require(!pointer.enabled && Mathf.Abs(view.MaxReviewOffset()-349.562f)<.01f,"tracking cancellation");
+        view.Review(3);
+        view.AimPallet(ray);
+        Require(view.GrabPallet(hand),"pick after cancel");
+        view.DragPallet(hand+load.TransformVector(end-start));
+        Require(view.ReleasePallet(),"release on same row destination");
+        view.Review(3);
+        Require(first.localPosition==end && second.localPosition==start,"positions exchanged");
+        Require(Mathf.Abs(view.MaxReviewOffset()-147.447f)<.01f,"adjusted max offset");
+        view.Review(4,0,5);
+        Require(Mathf.Abs(view.ReviewOffset(5)-84.272f)<.01f,"stop five offset");
+        view.Review(3,0,-5,true);
+        Require(!view.GrabPallet(hand),"no grabbing separated display");
+        view.Review(3,0,0,true);
+        Require(Mathf.Abs(order.routes[0].steps[0].center[1]-1010.987f)<.01f &&
+            order.jobs[0].dy==-520,"order snapshot unchanged");
+        view.EndSwap(true);
+        Require(order.jobs[0].dy==520 && Mathf.Abs(view.MaxReviewOffset()-147.447f)<.01f,"commit swap");
+        for(int i=0;i<2;i++)
+        {
+            var test=new PortalMotion(order,i);
+            while(!test.docked)test.Tick();
+            Require(test.Side==order.jobs[i].dy,"encoder uses new slot");
+        }
+        order.jobs[0].done=true;
+        view.AimPallet(new Ray(first.TransformPoint(new Vector3(.6f,2,.5f)),Vector3.down));
+        Require(!view.GrabPallet(hand),"frozen pallet");
+        order.jobs[0].done=false;
+        Debug.Log("PALLET_SWAP_OK visible pointer on miss / hit and grab / cancellation / 349.562 -> 147.447 mm");
     }
 }

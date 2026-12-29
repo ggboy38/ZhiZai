@@ -7,11 +7,24 @@ import json
 from contextlib import closing
 
 from fastapi import APIRouter, HTTPException, Query, Response
+from pydantic import Field
 
 from app.packing import Order, distribution, sample, solve
 from app.packing.gantry import Receipt, make_job, trace
+from app.packing.replan import lateral, revise
+from app.planning import StrictModel
 from app.robotics.contract import Key
 from app.robotics.stack import BAYS, FEED, VERSION
+
+
+class Swap(StrictModel):
+    first: str
+    second: str
+
+
+class Revision(StrictModel):
+    swaps: list[Swap] = Field(min_length=1, max_length=64)
+    reason: str = Field(default="", max_length=200)
 
 
 def digest(obj):
@@ -101,7 +114,15 @@ def router(database):
         db.execute(
             "CREATE TABLE IF NOT EXISTS portal_runs(plan TEXT, tray TEXT, data TEXT, PRIMARY KEY(plan,tray))"
         )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS revisions(parent TEXT PRIMARY KEY, child TEXT UNIQUE NOT NULL, request TEXT NOT NULL)"
+        )
         return db
+
+    def active(db, key):
+        while row := db.execute("SELECT child FROM revisions WHERE parent=?", (key,)).fetchone():
+            key = row[0]
+        return key
 
     @api.get("/sample")
     def fixture(count: int = Query(100, ge=1, le=500), seed: int = Query(0, ge=0, le=1000000)):
@@ -182,9 +203,12 @@ def router(database):
 
     @api.get("/plans/{key}/gantry")
     def gantry(key: Key):
-        o, result = portal_plan(key)
+        requested = key
         with closing(connect()) as db:
+            db.execute("BEGIN")
+            key = active(db, key)
             done = completed(db, key)
+        o, result = portal_plan(key)
         jobs = [
             dict(**make_job(o, result, i), done=t["id"] in done, stop=t["stop"])
             for i, t in enumerate(result["pallets"])
@@ -192,6 +216,7 @@ def router(database):
         return {
             "id": key,
             "jobs": jobs,
+            **({"requested": requested} if requested != key else {}),
             **({"feed_lane": o.feed_lane} if o.feed_lane else {}),
             "vehicle": o.vehicle,
             "walls": o.barriers,
@@ -212,6 +237,8 @@ def router(database):
             raise HTTPException(422, "关节编码、抓放停留或移载行程不符")
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if active(db, key) != key:
+                raise HTTPException(409, "计划已换版，请重新读取当前作业")
             if not set(trays[:index]).issubset(completed(db, key)):
                 raise HTTPException(409, "前序托盘尚未完成")
             db.execute(
@@ -219,6 +246,80 @@ def router(database):
                 (key, tray, receipt.model_dump_json()),
             )
         return {"pallet": tray, "placed": len(job["items"]), "ticks": len(receipt.values)}
+
+    def revision(o, result, request, frozen):
+        try:
+            return revise(o, result, [(s.first, s.second) for s in request.swaps], frozen)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @api.post("/plans/{key}/revisions/preview")
+    def revision_preview(key: Key, request: Revision):
+        o, result = portal_plan(key)
+        with closing(connect()) as db:
+            if active(db, key) != key:
+                raise HTTPException(409, "计划已换版")
+            frozen = completed(db, key)
+        updated, changes = revision(o, result, request, frozen)
+        return {
+            "id": key,
+            "frozen": sorted(frozen),
+            "changes": changes,
+            "lateral": {"before": lateral(o, result), "after": lateral(o, updated)},
+            "pallets": [
+                {name: p[name] for name in ("id", "truck", "stop", "x", "y")}
+                for p in updated["pallets"]
+            ],
+            "routes": updated["routes"],
+        }
+
+    @api.post("/plans/{key}/revisions")
+    def revision_confirm(key: Key, request: Revision):
+        plan = read(key)
+        if plan["version"] != "portal-1":
+            raise HTTPException(409, "此订单未选择龙门工位")
+        o, result = Order(**plan["order"]), plan["result"]
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            signature = digest(request.model_dump())
+            prior = db.execute("SELECT child, request FROM revisions WHERE parent=?", (key,)).fetchone()
+            if prior:
+                if prior[1] != signature or active(db, prior[0]) != prior[0]:
+                    raise HTTPException(409, "已有其他版本，请重新读取当前作业")
+                saved = read(prior[0])["revision"]
+                return {"id": prior[0], "parent": key, "changes": saved["changes"], "lateral": saved["lateral"]}
+            frozen = completed(db, key)
+            updated, changes = revision(o, result, request, frozen)
+            record = {
+                "version": "portal-1",
+                "order": plan["order"],
+                "result": updated,
+                "parent": key,
+                "revision": {
+                    "swaps": [s.model_dump() for s in request.swaps],
+                    "reason": request.reason,
+                    "changes": changes,
+                    "frozen": sorted(frozen),
+                    "lateral": {"before": lateral(o, result), "after": lateral(o, updated)},
+                },
+            }
+            new_key = digest(record)
+            db.execute(
+                "INSERT OR IGNORE INTO bulk_plans VALUES(?,?)",
+                (new_key, json.dumps(record)),
+            )
+            db.execute("INSERT INTO revisions VALUES(?,?,?)", (key, new_key, signature))
+            for tray in sorted(frozen):
+                row = db.execute(
+                    "SELECT data FROM portal_runs WHERE plan=? AND tray=?", (key, tray)
+                ).fetchone()
+                db.execute("INSERT OR IGNORE INTO portal_runs VALUES(?,?,?)", (new_key, tray, row[0]))
+        return {
+            "id": new_key,
+            "parent": key,
+            "changes": changes,
+            "lateral": record["revision"]["lateral"],
+        }
 
     @api.get("/plans/{key}/queue")
     def queue(key: Key):
@@ -259,10 +360,12 @@ def router(database):
         plan = read(key)
         if plan["version"] == "portal-1":
             with closing(connect()) as db:
+                latest = active(db, key)
                 done = completed(db, key)
             trays = plan["result"]["pallets"]
             return {
                 "kind": "gantry",
+                **({"successor": latest} if latest != key else {}),
                 "feed_lane": plan["order"].get("feed_lane", 0),
                 "count": len(plan["order"]["boxes"]),
                 "manual": [],

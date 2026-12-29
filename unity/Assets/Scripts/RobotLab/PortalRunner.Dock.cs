@@ -83,7 +83,9 @@ namespace ZhiZai.Robotics
         }
         void Disarm()
         {
+            trialRunning=false;
             paused=true;armed=grip=confirm=false;accumulator=0;adjust=0;
+            reviewGrip=false;
             ResetConsole();
             clutch.Release();
         }
@@ -136,6 +138,7 @@ namespace ZhiZai.Robotics
         }
         void Advance()
         {
+            motion.job.started=true;
             if(!dock){motion.Tick();return;}
             bool held=cycle.Active && cycle.feed.held;
             bool wasHeld=cycle.RouteHold;
@@ -289,7 +292,7 @@ namespace ZhiZai.Robotics
         {
             if(!xr)
             {
-                if(Input.GetKeyDown(KeyCode.Escape)){if(labOpen)LeaveLab();else CloseDock();return true;}
+                if(Input.GetKeyDown(KeyCode.Escape)){if(direct!=null)LeaveTrial();else if(labOpen)LeaveLab();else CloseDock();return true;}
                 if(view==null || cycle==null)return false;
                 if(DesktopConsole())return false;
                 if(Input.GetKeyDown(KeyCode.P))paused=!paused;
@@ -359,7 +362,7 @@ namespace ZhiZai.Robotics
             }
             left.TryGetFeatureValue(CommonUsages.primaryButton,out bool x);
             left.TryGetFeatureValue(CommonUsages.primary2DAxisClick,out bool stick);
-            if(ConsoleInput(left,right,g,t,a,b,x))
+            if(ConsoleInput(left,right,g,t,a,b,x,reviewKey && !wasReview))
             {
                 wasReview=reviewKey;wasA=a;wasB=b;wasX=x;wasT=t;wasStick=stick;
                 return false;

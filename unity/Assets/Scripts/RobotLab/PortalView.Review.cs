@@ -22,12 +22,13 @@ namespace ZhiZai.Robotics
         public string AuditInfo()
         {
             var s=Stop;
-            string offset=s.boxes==0?"空车":$"横偏 {Mathf.Abs(s.center[1]-order.vehicle.width*.5f):F0} mm";
+            string offset=s.boxes==0?"空车":$"横偏 {Mathf.Abs(ReviewCenter(page).z-order.vehicle.width*.0005f)*1000:F0} mm";
             return $"第 {Route.truck} 车   "+(page==0?"发车":$"第 {s.stop} 站卸后")+
                 $"   {s.boxes} 箱\n{s.grams/1000f:F1} kg    {offset}";
         }
         public void Review(int mode,int truckDelta=0,int stepDelta=0,bool split=false)
         {
+            CancelPallet();
             inspection=mode;
             if(preview)preview.gameObject.SetActive(mode!=0);
             if(desk)desk.gameObject.SetActive(mode==3);
@@ -57,7 +58,7 @@ namespace ZhiZai.Robotics
                     if(Application.isPlaying)UnityEngine.Object.Destroy(preview.gameObject);
                     else UnityEngine.Object.DestroyImmediate(preview.gameObject);
                 }
-                preview=Group(root,"Read only plan",Vector3.zero);
+                preview=Group(root,"Plan review",Vector3.zero);
                 load=Group(preview,"Body",V(-v.length*.5f,-v.width*.5f,0));
                 Part(load,"Bed",V(v.length*.5f,v.width*.5f,-45),V(v.length,v.width,90),Metal);
                 Part(load,"Front",V(-40,v.width*.5f,v.height*.5f),V(80,v.width,v.height),Blue);
@@ -96,6 +97,7 @@ namespace ZhiZai.Robotics
                             V(a.length-3,a.width-3,a.height-3),tint);
                 }
                 centerPin=Part(load,"Load centroid",Vector3.zero,V(80,80,1),"E93942");
+                SetupPalletReview();
             }
             lining.gameObject.SetActive(mode==4);
             int boxes=0;
@@ -103,21 +105,15 @@ namespace ZhiZai.Robotics
             for(int i=1;i<=page;i++)unloaded.UnionWith(Route.steps[i].unload);
             for(int i=0;i<manifest.Count;i++)
             {
-                var j=manifest[i];var tray=previewTrays[i];
-                tray.gameObject.SetActive(!unloaded.Contains(j.pallet));
-                if(tray.gameObject.activeSelf)boxes+=j.items.Length;
-                float x=j.dx+v.length+400,z=j.dy-500+v.width*.5f;
-                tray.localPosition=V(x,z,0)+(separated?V((x+600-v.length*.5f)*.15f,Mathf.Sign(j.dy)*480,0):Vector3.zero);
+                var tray=previewTrays[i];
+                tray.gameObject.SetActive(!unloaded.Contains(manifest[i].pallet));
+                if(tray.gameObject.activeSelf)boxes+=manifest[i].items.Length;
+                tray.localPosition=PalletPosition(i);
+                if(separated)tray.localPosition+=V((tray.localPosition.x*1000+600-v.length*.5f)*.15f,
+                    Mathf.Sign(tray.localPosition.z+.5f-v.width*.0005f)*480,0);
             }
             if(boxes!=Stop.boxes)throw new InvalidOperationException("UNLOAD COUNT MISMATCH");
-            centerPin.gameObject.SetActive(boxes>0 && !separated);
-            if(boxes>0)
-            {
-                if(Stop.center==null || Stop.center.Length!=3)throw new InvalidOperationException("MISSING CENTER");
-                float high=v.height+160-Stop.center[2];
-                centerPin.localPosition=V(Stop.center[0],Stop.center[1],Stop.center[2]+high*.5f);
-                centerPin.localScale=V(66,66,high);
-            }
+            UpdateCenter();
             PoseReview();
         }
 
@@ -128,6 +124,14 @@ namespace ZhiZai.Robotics
             preview.localPosition=tabletop?Table:TruckEye+Vector3.forward*(1.4f+truckLength*.0005f);
             preview.localRotation=Quaternion.Euler(0,tabletop?heading:90,0);
             preview.localScale=Vector3.one*(tabletop?1.47f*scale/(truckLength*.001f):1);
+            if(tabletop && !separated && heldPallet<0 && Application.isPlaying)
+            {
+                for(int i=0;i<previewTrays.Count;i++)
+                {
+                    var tray=previewTrays[i];
+                    tray.localPosition=Vector3.MoveTowards(tray.localPosition,PalletPosition(i),6f*Time.unscaledDeltaTime);
+                }
+            }
             if(headset)return;
             cam.transform.position=tabletop?Table+new Vector3(0,1.23f,-1.56f):TruckEye+Vector3.up*1.62f;
             cam.transform.LookAt(tabletop?Table+Vector3.up*.075f:TruckEye+new Vector3(0,1.12f,4));

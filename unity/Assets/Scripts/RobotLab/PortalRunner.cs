@@ -66,6 +66,11 @@ namespace ZhiZai.Robotics
             try
             {
                     order=JsonUtility.FromJson<PortalOrder>(payload);
+                    if(offline==null && order.requested==key && !string.IsNullOrEmpty(order.id) &&
+                       Regex.IsMatch(order.id,"^[a-f0-9]{64}$"))
+                    {
+                        url=url.Replace("/"+key+"/","/"+order.id+"/");key=order.id;
+                    }
                     if((offline==null && order.id!=key) || order.count<1 || order.count>500 || order.jobs.Length==0)
                         throw new FormatException("BAD PLAN");
                     total=order.count;
@@ -100,6 +105,8 @@ namespace ZhiZai.Robotics
                         continue;
                     }
                     running=true;
+                    if(i==0 && dock && !check && !xr && offline!=null &&
+                        Array.IndexOf(Environment.GetCommandLineArgs(),"-direct-bay")>=0)Trial(0);
                     if(dock && !check && labQueued && cycle.CanInspect)EnterLab();
                     if(check)
                     {
@@ -133,6 +140,7 @@ namespace ZhiZai.Robotics
                     status="CONNECTION LOST";retry=false;
                     while(!retry)yield return null;
                 }
+                j.done=true;
                 verified+=j.items.Length;
                 if(dock)
                 {
@@ -169,7 +177,7 @@ namespace ZhiZai.Robotics
             if(!focus && running && !check && photo==null)
             {
                 if(xr)Disarm();
-                else paused=true;
+                else {paused=true;trialRunning=false;}
             }
         }
         void Update()
@@ -180,6 +188,7 @@ namespace ZhiZai.Robotics
             if(!dock && Input.GetKeyDown(KeyCode.P))paused=!paused;
             try
             {
+                if(direct!=null){DrawTrial();return;}
                 if(running && !paused && !capturing)
                 {
                     accumulator+=Mathf.Min(.1f,Time.unscaledDeltaTime)*30*(cycle!=null && (cycle.Preview || cycle.Carrying)?1:speed);

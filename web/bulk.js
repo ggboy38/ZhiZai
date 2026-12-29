@@ -140,6 +140,15 @@ async function progress(){
  try{
    const q=await api("plans/"+id+"/progress");
    if(key!==id)return;
+   if(q.successor){
+     const current=await api("plans/"+q.successor);
+     if(key!==id)return;
+     history.replaceState(null,"","?plan="+q.successor);
+     show(current.order,current.result,q.successor);
+     $("status").textContent="托位已调整，已同步新计划";
+     await progress();
+     return;
+   }
    pending=q.pending.length>0;
    $("runs").textContent="已验收 "+q.verified+" / "+q.count+" 箱　人工处理 "+q.manual.length+" 托　"+(pending?"待执行 "+q.pending[0]:q.manual.length?"待人工交接":"整单仿真完成");
  }catch{

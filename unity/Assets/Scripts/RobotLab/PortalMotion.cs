@@ -8,7 +8,7 @@ namespace ZhiZai.Robotics
     // Encoder units are half millimetres or half degrees. Every move drives one axis.
     [Serializable] public sealed class PortalOrder
     {
-        public string id,strategy;
+        public string id,strategy,requested;
         public int count;
         public int feed_lane;
         public Truck vehicle;
@@ -24,6 +24,7 @@ namespace ZhiZai.Robotics
             public string version,pallet;
             public int truck,detours,stop;
             public bool done;
+            [NonSerialized] public bool started;
             public float dx,dy;
             public Item[] items;
             public Move[] moves;

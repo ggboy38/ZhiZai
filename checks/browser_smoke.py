@@ -162,6 +162,16 @@ with TemporaryDirectory() as tmp:
             }
             if os.getenv("BULK_PREVIEW"):
                 page.screenshot(path="local-data/gantry080.png", full_page=True)
+            revision = page.request.post(
+                f"http://127.0.0.1:{port}/api/v2/plans/{config['id']}/revisions",
+                data={"swaps": [{"first": "T001", "second": "T002"}]},
+            )
+            assert revision.ok, revision.text()
+            current = revision.json()["id"]
+            assert current != config["id"]
+            page.click("#refresh")
+            expect(page.locator("#key")).to_have_text(current)
+            expect(page.locator("#manifest")).to_have_attribute("href", f"/api/v2/plans/{current}/manifest.csv")
             assert not errors, errors
             browser.close()
     finally:

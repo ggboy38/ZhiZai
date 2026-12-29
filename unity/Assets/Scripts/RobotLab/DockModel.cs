@@ -23,19 +23,23 @@ namespace ZhiZai.Robotics
         }
         static Transform Asset(string id) => Resources.Load<GameObject>("Dock/"+id).transform;
 
-        public DockModel(Transform root,PortalOrder.Truck truck)
+        public DockModel(Transform root)
         {
             var rail=Asset("03_Rail_R6");
             var vacuum=Asset("02_Vacuum");
-            var door=Asset("01A_Door_1500");
-            pallet=door;
-            var track=Mesh(rail,"Linear_Track",root);
-            track.localPosition=new Vector3(RailFeed.BaseX,RailFeed.BaseY-.177f,1f);
             mount=Mesh(rail,"Rail_Carriage",root);
             for(int i=0;i<6;i++)link[i]=Mesh(vacuum,"J"+(i+1),root);
             bar=Mesh(vacuum,"Dual_Tool",root);
             left=Mesh(vacuum,"Cup_L",root);right=Mesh(vacuum,"Cup_R",root);
             tcp=new GameObject("Dual_TCP").transform;tcp.SetParent(root,false);
+        }
+
+        public DockModel(Transform root,PortalOrder.Truck truck):this(root)
+        {
+            var door=Asset("01A_Door_1500");
+            pallet=door;
+            var track=Mesh(Asset("03_Rail_R6"),"Linear_Track",root);
+            track.localPosition=new Vector3(RailFeed.BaseX,RailFeed.BaseY-.177f,1f);
             float width=(truck.door_width>0?Math.Min(truck.width,truck.door_width):truck.width)*.001f;
             float height=(truck.door_height>0?Math.Min(truck.height,truck.door_height):truck.height)*.001f;
             var header=Mesh(door,"Door_Header",root);
@@ -60,20 +64,20 @@ namespace ZhiZai.Robotics
             deck.localPosition=new Vector3(.60f,0,.50f);
         }
 
-        public void Draw(RailFeed feed)
+        public void Draw(RailFeed feed) => Draw(feed.Pivot,feed.joints,feed.spacing);
+        public void Draw(Vector3 pos,float[] joints,float spacing)
         {
-            var pos=feed.Pivot;
             var rot=RailFeed.Facing;
             mount.localPosition=pos-Vector3.up*.008f;
             for(int i=0;i<6;i++)
             {
-                rot*=Arm.Turn(i,feed.joints[i]);
+                rot*=Arm.Turn(i,joints[i]);
                 link[i].localPosition=pos;
                 link[i].localRotation=rot*Basis;
                 if(i<5)pos+=rot*Arm.Link[i];
             }
             bar.localPosition=pos;
-            var d=rot*Vector3.right*(feed.spacing*.5f);
+            var d=rot*Vector3.right*(spacing*.5f);
             left.localPosition=pos-d;right.localPosition=pos+d;
             bar.localRotation=left.localRotation=right.localRotation=rot*Basis;
             tcp.localPosition=pos-rot*Vector3.up*.146f;

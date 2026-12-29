@@ -10,13 +10,14 @@ namespace ZhiZai.Robotics
         Material whitePanel;
         Transform destination;
         bool gateNext,routeDrag,menuOpen,stickHeld,twoHands,aiming;
+        bool reviewGrip,reviewMenuRelease;
         int choice;
         CartonCase sample;
         readonly string[] cases={"普通","进站偏移","偏重箱","宽封带","易损箱"};
         float routeHeight,routeSide,firstHeight,firstSide,firstSpan,firstAngle,startYaw,startScale;
         Vector3 dragStart;
         string routeReason;
-        readonly string[] commands={"供料工位","龙门码垛","整车总览","配载沙盘","车厢复核","新箱复核","挡板演练","预约示教","箱型","ROBOT LAB"};
+        readonly string[] commands={"供料工位","龙门码垛","整车总览","配载沙盘","车厢复核","新箱复核","挡板演练","预约示教","箱型","ROBOT LAB","车厢直装试验"};
         readonly string[] stages={"待示教","接近箱面","双盘吸合","提箱","沿轨搬运","下放","释放","退让","回程","交接完成"};
 
         TextMesh Sign(string name,Transform parent,float size,float width,float height,bool dark)
@@ -44,7 +45,7 @@ namespace ZhiZai.Robotics
             board=Sign("Live dispatch",transform,.024f,3.86f,1.04f,true);
             board.transform.position=new Vector3(1.61f,3.55f,3.15f);
             if(!xr)return;
-            wrist=Sign("Wrist",transform,.0056f,.44f,.39f,false);
+            wrist=Sign("Wrist",transform,.0056f,.44f,.43f,false);
             wrist.gameObject.SetActive(false);
             destination=GameObject.CreatePrimitive(PrimitiveType.Cylinder).transform;
             destination.GetComponent<Collider>().enabled=false;
@@ -124,10 +125,17 @@ namespace ZhiZai.Robotics
                     blockedBy=="HEAD TRACKING LOST"?"头显跟踪中断":blockedBy=="APP PAUSED"?"程序失去焦点":"右手跟踪中断    请唤醒手柄";
                 return reason+"\n恢复后按 A 继续";
             }
+            if(direct!=null)return TrialText();
             if(labOpen)return LabText();
             if(status=="CONNECTION LOST")return "回执中断\n恢复连接后按 A 重试";
-            if(station>=3)return view.AuditInfo()+(station==3?
-                "\nA 换站   B 换车   右扳机 分解   X 返回":"\nA 换站    B 换车    X 返回");
+            if(station>=3)
+            {
+                if(view.HasSwap)return SwapInfo();
+                if(station==3 && view.CanGrabPallet)
+                    return view.PalletReviewInfo()+(view.HoldingPallet?"":"\n"+(revisionNote??"按右摇杆推荐   A 换站   B 换车   X 返回"));
+                return view.AuditInfo()+(station==3?
+                    "\n发车页可换托   A 换站   右扳机 分合":"\nA 换站    B 换车    X 返回");
+            }
             if(complete)return $"整单完成    {verified} 箱\n地轨 {railCount} 箱    复用 {reusedCount} 次\nY 返回";
             if(menuOpen)return "腕部菜单\n左摇杆选择   右扳机确认";
             if(paused && labQueued)return "ROBOT LAB    等待下一只六轴箱\nA 继续作业    到位自动暂停";
@@ -187,6 +195,7 @@ namespace ZhiZai.Robotics
         void ResetConsole()
         {
             menuOpen=routeDrag=twoHands=aiming=false;
+            view?.CancelPallet();
             if(wrist)wrist.gameObject.SetActive(false);
             if(destination)destination.gameObject.SetActive(false);
         }
@@ -202,6 +211,7 @@ namespace ZhiZai.Robotics
         }
         void Command(int code)
         {
+            if(code==10){Trial(0);return;}
             if(code==9){if(labQueued)labQueued=false;else RequestLab();return;}
             if(code<5){Go(code);return;}
             if(code==5)ToggleReview();
@@ -238,11 +248,25 @@ namespace ZhiZai.Robotics
                 else if(Input.GetKeyDown(KeyCode.T))DispatchLab(true);
                 return true;
             }
+            if(view.HasSwap)
+            {
+                if(Input.GetKeyDown(KeyCode.Return))Decide(true);
+                if(Input.GetKeyDown(KeyCode.Backspace))Decide(false);
+                return true;
+            }
+            if(direct!=null)
+            {
+                TrialControl(Input.GetKeyDown(KeyCode.Space),Input.GetKeyDown(KeyCode.B),
+                    Input.GetKeyDown(KeyCode.X),Input.GetKeyDown(KeyCode.V),Input.GetKeyDown(KeyCode.H));
+                return true;
+            }
+            if(Input.GetKeyDown(KeyCode.J)){Trial(0);return true;}
             if(Input.GetKeyDown(KeyCode.L)){RequestLab();return true;}
             if(Input.GetKeyDown(KeyCode.M))Go(station==3?0:3);
             if(Input.GetKeyDown(KeyCode.I))Go(station==4?0:4);
             if(station>=3)
             {
+                if(Input.GetKeyDown(KeyCode.H))Suggest();
                 if(Input.GetKeyDown(KeyCode.N))view.Review(station,0,1);
                 if(Input.GetKeyDown(KeyCode.V))view.Review(station,1);
                 if(Input.GetKeyDown(KeyCode.F))view.Review(station,0,0,true);
@@ -258,9 +282,14 @@ namespace ZhiZai.Robotics
                 Input.GetKeyDown(KeyCode.Return));
             return true;
         }
-        bool ConsoleInput(InputDevice left,InputDevice right,bool g,bool t,bool a,bool b,bool x)
+        bool ConsoleInput(InputDevice left,InputDevice right,bool g,bool t,bool a,bool b,bool x,bool suggest)
         {
             if(cycle==null || view==null)return false;
+            if(direct!=null)
+            {
+                TrialControl(a && !wasA,b && !wasB,x && !wasX,t && !wasT,suggest);
+                return true;
+            }
             if(labOpen)
             {
                 if(x && !wasX)ChangeLane();
@@ -269,14 +298,22 @@ namespace ZhiZai.Robotics
                 else if(t && !wasT)LeaveLab();
                 return true;
             }
+            if(view.HasSwap)
+            {
+                if(a && !wasA)Decide(true);
+                else if(b && !wasB)Decide(false);
+                return true;
+            }
             bool valid=PoseOf(left,out var palm);
             left.TryGetFeatureValue(CommonUsages.triggerButton,out bool show);
             left.TryGetFeatureValue(CommonUsages.primary2DAxis,out var stick);
             left.TryGetFeatureValue(CommonUsages.gripButton,out bool grab);
-            if(valid && show && !g && !routeDrag)
+            if(!show)reviewMenuRelease=false;
+            if(valid && show && !reviewMenuRelease && !g && !routeDrag)
             {
                 if(!menuOpen)
                 {
+                    view.CancelPallet();
                     clutch.Release();grip=confirm=routeDrag=twoHands=false;
                     paused=true;accumulator=0;
                     aiming=false;destination.gameObject.SetActive(false);
@@ -300,18 +337,33 @@ namespace ZhiZai.Robotics
                     body+="\n"+(choice==i?"<color=#165DE0>【 "+row+" 】</color>":row);
                 }
                 wrist.text=body;
-                if(t && !wasT)Command(choice);
+                if(t && !wasT)
+                {
+                    Command(choice);
+                    if(choice==3 || choice==10)reviewMenuRelease=true;
+                }
                 return true;
             }
             if(menuOpen){ResetConsole();return true;}
             if(station>=3)
             {
+                if(suggest && !g && view.CanGrabPallet){Suggest();return true;}
+                bool pressGrip=g && !reviewGrip;
+                reviewGrip=g;
+                grip=g;
                 if(x && !wasX){Go(0);return true;}
+                if(view.HoldingPallet)
+                {
+                    if(g)view.DragPallet(origin.TransformPoint(hand.position));
+                    else Pulse(view.ReleasePallet()?.35f:.12f);
+                    return true;
+                }
                 if(a && !wasA)view.Review(station,0,1);
                 if(b && !wasB)view.Review(station,1);
                 if(t && !wasT && !g && station==3)view.Review(3,0,0,true);
                 if(valid && grab && g && station==3)
                 {
+                    view.CancelPallet();
                     var d=hand.position-palm.position;
                     float angle=Mathf.Atan2(d.z,d.x)*Mathf.Rad2Deg;
                     if(!twoHands && d.magnitude>.1f)
@@ -325,7 +377,13 @@ namespace ZhiZai.Robotics
                         view.heading=startYaw-Mathf.DeltaAngle(firstAngle,angle);
                     }
                 }
-                else twoHands=false;
+                else
+                {
+                    twoHands=false;
+                    view.AimPallet(new Ray(origin.TransformPoint(hand.position),
+                        origin.TransformDirection(hand.rotation*Vector3.forward)));
+                    if(pressGrip && !grab && view.GrabPallet(origin.TransformPoint(hand.position)))Pulse(.18f);
+                }
                 return true;
             }
             if(cycle.RouteHold && !paused && station==0)
@@ -376,19 +434,33 @@ namespace ZhiZai.Robotics
             GUI.color=new Color(.045f,.11f,.21f,.96f);
             GUI.DrawTexture(new Rect(16,16,338,167),Texture2D.whiteTexture);
             GUI.color=new Color(.31f,.79f,1);
-            GUI.Label(new Rect(32,24,310,32),"智载空间     /     "+(labOpen?"ROBOT LAB":station>=3?"计划复核":"装载调度"),title);
+            GUI.Label(new Rect(32,24,310,32),"智载空间     /     "+(direct!=null?"车厢直装":labOpen?"ROBOT LAB":station>=3?"计划复核":"装载调度"),title);
             GUI.color=Color.white;
-            string prompt=labOpen?LabText():station>=3?view.AuditInfo()+"\nN 换站   V 换车   F 分解   M 沙盘":
+            string prompt=direct!=null?TrialText():view.HasSwap?SwapInfo():labOpen?LabText():station>=3?view.AuditInfo()+"\nN 换站   V 换车   F 分解   M 沙盘":
                 cycle.RouteHold?$"搬运受阻   提升 {routeHeight*1000:F0} mm\n方向键调路径    回车复验\n"+(routeReason==null?"路径可用":"请提高越障点或减小横移"):
                 cycle.Preview || cycle.Carrying || (paused && labQueued)?PanelText():
                 $"验收 {verified}/{total} 箱    {speed}x    "+(paused?"已暂停":complete?"完成":"运行中")+
                 $"\n{status}\n地轨 {railCount+(complete?0:cycle.transfers)} 箱    复用 {reusedCount+(complete?0:cycle.reuses)} 次";
             GUI.Label(new Rect(32,61,312,82),fault??prompt,text);
-            GUI.Label(new Rect(32,140,308,34),labOpen?"回车执行   T 示教   Esc 返回":station>=3?"按住右键旋转   滚轮缩放":cycle.Carrying?"A / D 横移    到位后回车放箱":cycle.Preview?"WASD 移动   [ ] 间距   回车试抓":"T 预约示教     G 挡板演练    R 复核",text);
+            GUI.Label(new Rect(32,140,308,34),direct!=null?"单列仿真    不计入装车回执":labOpen?"回车执行   T 示教   Esc 返回":station>=3?(revisionNote??"H 推荐换位   右键旋转   滚轮缩放"):cycle.Carrying?"A / D 横移    到位后回车放箱":cycle.Preview?"WASD 移动   [ ] 间距   回车试抓":"T 预约示教     G 挡板演练    R 复核",text);
             GUILayout.BeginArea(new Rect(16,Screen.height-62,Screen.width-32,50));
             GUILayout.BeginHorizontal();
             bool Press(string caption)=>GUILayout.Button(caption,button,GUILayout.Height(41));
-            if(labOpen)
+            if(direct!=null)
+            {
+                if(!direct.Finished && Press(trialRunning?"暂停":"开始"))trialRunning=!trialRunning;
+                if(direct.CanReserve && Press(direct.reserveNext?"取消留位 H":"下位留空 H"))direct.reserveNext=!direct.reserveNext;
+                if(Press(eye==0?"全车 V":"近景 V"))eye=1-eye;
+                if(!trialRunning && Press("重置换场 B"))Trial((direct.scenario+1)%3);
+                if(Press("速度 "+speed+"x"))speed=speed==1?4:speed==4?12:speed==12?32:1;
+                if(Press("返回工位 X"))LeaveTrial();
+            }
+            else if(view.HasSwap)
+            {
+                if(Press(uncertain?"重试":"应用换位"))Decide(true);
+                if(!uncertain && Press("撤销"))Decide(false);
+            }
+            else if(labOpen)
             {
                 if(offline!=null && Press("切换通道 X"))ChangeLane();
                 if(labPlan!=null && Press("采用路线"))DispatchLab(false);
@@ -397,6 +469,7 @@ namespace ZhiZai.Robotics
             }
             else if(station>=3)
             {
+                if(view.CanGrabPallet && Press("推荐换位 H"))Suggest();
                 if(Press("下一车"))view.Review(station,1);
                 if(Press("下一站"))view.Review(station,0,1);
                 if(station==3 && Press("拆分托盘"))view.Review(3,0,0,true);
@@ -408,6 +481,7 @@ namespace ZhiZai.Robotics
                 if(Press(paused?"继续":"暂停"))paused=!paused;
                 if(Press("视角"))view.Next();
                 if(Press("配载沙盘"))Go(3);
+                if(running && Press("车厢直装 J"))Trial(0);
                 if(Press(labQueued?"取消预约":"ROBOT LAB")){if(labQueued)labQueued=false;else RequestLab();}
                 if(Press("预约示教"))Teach();
                 if(Press(review?"复核开":"复核关"))ToggleReview();

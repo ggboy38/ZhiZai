@@ -72,6 +72,7 @@ def main():
     parser.add_argument("--count", type=int, default=100)
     parser.add_argument("--door-height", type=int)
     parser.add_argument("--feed-lane", type=int, choices=(0, 1, 2), default=0)
+    parser.add_argument("--revise", action="store_true", help="Exercise a superseded Windows dock link")
     parser.add_argument("--gantry", action="store_true")
     parser.add_argument("--dock", action="store_true", help="R6 handoff and whole-truck loading")
     parser.add_argument(
@@ -84,6 +85,8 @@ def main():
         if args.photo:
             parser.error("--photo requires a desktop player")
         args.dock = True
+    if args.revise and (args.pico or args.photo or not args.dock):
+        parser.error("--revise requires a desktop --dock run without --photo")
     if args.feed_lane:
         args.dock = True
     if args.dock:
@@ -123,6 +126,14 @@ def main():
             kind = "gantry" if args.gantry else "bulk"
             endpoint = f"plans/{key}/" + ("gantry" if args.gantry else "queue")
             initial = call(endpoint)
+            current = key
+            if args.revise:
+                swap = {"first": "T001", "second": "T002"}
+                current = call(f"plans/{key}/revisions", {"swaps": [swap]})["id"]
+                revised = call(endpoint)
+                assert revised["id"] == current != key
+                assert revised["jobs"][0]["dy"] == initial["jobs"][1]["dy"]
+                initial = revised
             if args.feed_lane:
                 assert initial["feed_lane"] == args.feed_lane
             jobs = initial["jobs" if args.gantry else "batches"]
@@ -202,7 +213,10 @@ def main():
                     print("RENDER_OK", args.photo)
                     return
                 if args.gantry:
-                    status = call(f"plans/{key}/progress")
+                    if args.revise:
+                        assert f"DOCK_ORDER id={current} " in raw
+                        assert not call(f"plans/{key}/progress")["done"]
+                    status = call(f"plans/{current}/progress")
                     assert status["verified"] == args.count and not status["pending"]
                     if args.pico:
                         assert raw.count("DOCK_RESTORE ") == (len(jobs) if run else 0)
