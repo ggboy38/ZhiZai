@@ -37,9 +37,11 @@ namespace ZhiZai.Robotics
         IEnumerator UploadTrial(DirectLoad sim)
         {
             submitted=sim;reportNote="正在复核";
+            var payload=Encoding.UTF8.GetBytes(sim.Report());
+            for(int attempt=0;attempt<3;attempt++)
             using(var req=new UnityWebRequest(url.Substring(0,url.Length-7)+"/direct","POST"))
             {
-                req.uploadHandler=new UploadHandlerRaw(Encoding.UTF8.GetBytes(sim.Report()));
+                req.uploadHandler=new UploadHandlerRaw(payload);
                 req.downloadHandler=new DownloadHandlerBuffer();
                 req.SetRequestHeader("Content-Type","application/json");
                 req.timeout=15;
@@ -48,11 +50,18 @@ namespace ZhiZai.Robotics
                 if(req.result==UnityWebRequest.Result.Success)
                 {
                     reportNote="直装结果已复核";Debug.Log("DIRECT_REPORT "+req.downloadHandler.text);
+                    yield break;
+                }
+                if(attempt<2 && (req.result==UnityWebRequest.Result.ConnectionError || req.responseCode>=500))
+                {
+                    reportNote="连接中断  保留结果并重试";
+                    yield return new WaitForSecondsRealtime(2<<attempt);
+                    if(sim!=direct)yield break;
                 }
                 else
                 {
                     reportNote="复核失败  按 A 或空格重试";
-                    submitted=null;
+                    submitted=null;yield break;
                 }
             }
         }

@@ -49,8 +49,12 @@ public static class ZhiZaiBuild
         Build(BuildTarget.StandaloneWindows64, "dist/Windows/ZhiZai.exe", BuildOptions.None);
     }
 
+    [MenuItem("ZhiZai/Build PICO Course APK")]
+    public static void CoursePico()=>PicoBuild(true);
+
     [MenuItem("ZhiZai/Build PICO Development APK")]
-    public static void Pico()
+    public static void Pico()=>PicoBuild(false);
+    static void PicoBuild(bool course)
     {
         CheckAndroidRuntime();
         var loaderSettings = AssetDatabase.LoadAssetAtPath<ScriptableObject>(
@@ -70,12 +74,12 @@ public static class ZhiZaiBuild
         PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
         PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.OpenGLES3 });
         // Development APK targets a trusted LAN. A deployed service must use HTTPS.
-        PlayerSettings.insecureHttpOption = InsecureHttpOption.DevelopmentOnly;
+        PlayerSettings.insecureHttpOption = course ? InsecureHttpOption.AlwaysAllowed : InsecureHttpOption.DevelopmentOnly;
         EditorUserBuildSettings.exportAsGoogleAndroidProject =
             Array.IndexOf(Environment.GetCommandLineArgs(), "-zhizai-export-gradle") >= 0;
         string output = EditorUserBuildSettings.exportAsGoogleAndroidProject ?
             "dist/PICOGradle" : "dist/PICO/ZhiZai.apk";
-        Build(BuildTarget.Android, output, BuildOptions.Development);
+        Build(BuildTarget.Android, output, course ? BuildOptions.None : BuildOptions.Development);
     }
 
     // Unity can report a successful APK build even when the native player rejects
@@ -118,7 +122,7 @@ public static class ZhiZaiBuild
         Prepare();
         PlayerSettings.productName = "ZhiZai";
         PlayerSettings.companyName = "ZhiZai";
-        PlayerSettings.bundleVersion = "0.20.0";
+        PlayerSettings.bundleVersion = "1.0.0";
         PlayerSettings.defaultScreenWidth = 1366;
         PlayerSettings.defaultScreenHeight = 768;
         PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
@@ -159,7 +163,7 @@ public sealed class PICODevelopmentManifest : IPostGenerateGradleAndroidProject
 
     public void OnPostGenerateGradleAndroidProject(string path)
     {
-        if (PlayerSettings.insecureHttpOption != InsecureHttpOption.DevelopmentOnly ||
+        if (PlayerSettings.insecureHttpOption == InsecureHttpOption.NotAllowed ||
             PlayerSettings.GetApplicationIdentifier(NamedBuildTarget.Android) != "com.zhizai.rehearsal")
             return;
         const string android = "http://schemas.android.com/apk/res/android";
@@ -168,7 +172,17 @@ public sealed class PICODevelopmentManifest : IPostGenerateGradleAndroidProject
         manifest.Load(file);
         var app = manifest.DocumentElement.SelectSingleNode("application") as XmlElement;
         if (app == null) throw new BuildFailedException("Android manifest has no application element.");
-        app.SetAttribute("usesCleartextTraffic", android, "true");
+        if (PlayerSettings.insecureHttpOption == InsecureHttpOption.AlwaysAllowed)
+        {
+            var dir=Path.Combine(path,"src/main/res/xml");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir,"zhizai_network.xml"),
+                "<network-security-config><base-config cleartextTrafficPermitted='false'/>"+
+                "<domain-config cleartextTrafficPermitted='true'><domain>127.0.0.1</domain>"+
+                "<domain>localhost</domain></domain-config></network-security-config>");
+            app.SetAttribute("networkSecurityConfig",android,"@xml/zhizai_network");
+        }
+        else app.SetAttribute("usesCleartextTraffic", android, "true");
         manifest.Save(file);
     }
 }

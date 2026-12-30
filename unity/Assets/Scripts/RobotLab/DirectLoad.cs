@@ -123,7 +123,7 @@ namespace ZhiZai.Robotics
 
         void Plan(int prefer=-1)
         {
-            targetValid=false;
+            targetValid=false;approved=false;mapped=null;review=null;denied=null;
             cursor=0;route.Clear();reason=null;reused=false;candidate=null;manual=false;
             if(Finished){reason=Count==0?"没有可试装箱":"候选箱全部完成";return;}
             pose=Home();
@@ -182,7 +182,7 @@ namespace ZhiZai.Robotics
 
         public void Step()
         {
-            if(Finished || Hold)return;
+            if(Finished || Hold || Awaiting)return;
             if(sealing)
             {
                 pose=route[++cursor];
@@ -193,6 +193,7 @@ namespace ZhiZai.Robotics
             pose=route[++cursor];
             if(cursor<route.Count-1)return;
             var a=Current;
+            if(lesson!=null)RecordLesson();
             int stack=1;
             bool fresh=true;
             foreach(int s in seats){if(s==slot)stack++;if(s%lanes==slot%lanes)fresh=false;}

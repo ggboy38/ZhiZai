@@ -153,6 +153,47 @@ public static class DockCheck
         Debug.Log("DIRECT_FULL_OK 4 x 15 x 3 = 180, zero and cumulative support");
     }
 
+    static void LessonCheck(PortalOrder order)
+    {
+        var s=DirectLoad.Practice(order);
+        Require(s.boxes.Count==3 && s.Current.code=="K07-0029" && !s.Approve(),"no automatic first box");
+        s.Step();
+        Require(s.AtHome && s.Take() && !s.Confirm("desktop"),"manual start and air grip denial");
+        void Move(Vector3 target)
+        {
+            for(int i=0;i<1300 && (target-s.pose.tip).magnitude>.00012f;i++)
+                Require(s.Guide(new Pose(target,Quaternion.identity),.096f),"lesson move "+s.pose.phase);
+            Require((target-s.pose.tip).magnitude<.00012f,"lesson guide timeout");
+        }
+        Move(s.Pick);
+        Require(s.Confirm("desktop"),"lesson seal");
+        while(s.sealing)s.Step();
+        var held=s.pose;
+        Move(held.tip);
+        Require(!s.Confirm("desktop") && s.pose.held,"block premature drop");
+        Require(!s.Guide(new Pose(s.pose.tip+Vector3.right*.1f,Quaternion.identity),.096f)
+            && s.pose.tip==held.tip,"reject sliding on table");
+        Move(s.Pick+Vector3.up*.16f);
+        Move(new Vector3(s.target.x,s.pose.tip.y,DirectLoad.Feed));
+        Move(new Vector3(s.target.x,s.pose.tip.y,s.goal));
+        Move(s.Drop+Vector3.up*.04f);
+        Require(s.Confirm("desktop") && s.lesson.results.Count==0,"wait for withdrawal");
+        for(int i=0;i<4000 && s.Count==0;i++)s.Step();
+        Require(s.Count==1 && s.lesson.results[0].points>500 && s.lesson.results[0].source=="desktop" &&
+            s.lesson.results[0].rejections>=3,"manual evidence");
+        for(int k=1;k<3;k++)
+        {
+            s.Step();
+            Require(s.Count==k && s.AtHome && s.reused && s.Awaiting && s.Approve(),"approve box "+k+" "+s.review);
+            for(int i=0;i<5000 && s.Count==k;i++)s.Step();
+        }
+        Require(s.Finished && s.reuses==2 && s.lesson.results.Count==3 && s.lesson.results[2].grams==5500 &&
+            s.lesson.results[2].teacher=="K07-0029" && order.jobs[0].items.Length>3,"same-round transfer");
+        var fresh=DirectLoad.Practice(order);
+        Require(!fresh.reused && !fresh.Approve() && fresh.lesson.results.Count==0,"no previous lesson");
+        Debug.Log("DIRECT_LESSON_OK simulated manual / same size / changed size / independent approvals");
+    }
+
     public static void Run()
     {
         CarryCheck.Run();
@@ -170,6 +211,7 @@ public static class DockCheck
                     DirectCheck(order);
                     EventCheck(order);
                     DirectTeaching(order);
+                    LessonCheck(order);
                     var trial=view.OpenBay(1,0);
                     for(int k=0;k<500 && !trial.pose.held;k++)trial.Step();
                     Require(trial.pose.held,"no pickup");

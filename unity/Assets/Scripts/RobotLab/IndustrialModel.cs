@@ -74,6 +74,14 @@ namespace ZhiZai.Robotics
                 Bind(part,root).GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
         }
 
+        public static void Workshop(Transform parent,Vector3 dimensions)
+        {
+            Load();
+            if(!mesh.ContainsKey("Workshop"))Read(Resources.Load<TextAsset>("VrDock"),2);
+            Bind("Workshop",parent).GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
+            Bind("Liner",parent).localScale=dimensions;
+        }
+
         public static Transform Bind(string key, Transform parent)
         {
             Load();

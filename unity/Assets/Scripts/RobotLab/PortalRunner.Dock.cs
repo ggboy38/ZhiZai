@@ -83,6 +83,7 @@ namespace ZhiZai.Robotics
         }
         void Disarm()
         {
+            sampleFrames=0;sampleTime=0;
             trialRunning=false;
             paused=true;armed=grip=confirm=false;accumulator=0;adjust=0;
             reviewGrip=false;
@@ -333,8 +334,8 @@ namespace ZhiZai.Robotics
             // Keep the headset view live when the right controller sleeps.
             SubsystemManager.GetInstances(inputs);
             bool floor=inputs.Exists(s=>s.running && (s.GetTrackingOriginMode()&TrackingOriginModeFlags.Floor)!=0);
-            origin.localPosition=new Vector3(origin.localPosition.x,(station==2?1.5f:0)+(floor?0:1.55f),origin.localPosition.z);
-            panel.transform.localPosition=new Vector3(0,floor?1.73f:.18f,1.01f);
+            origin.localPosition=new Vector3(origin.localPosition.x,(direct!=null?seatHeight:station==2?1.5f:0)+(floor?0:1.55f),origin.localPosition.z);
+            panel.transform.localPosition=new Vector3(0,direct!=null?head.position.y+.14f:floor?1.73f:.18f,1.01f);
             view.Camera.transform.localPosition=head.position;
             view.Camera.transform.localRotation=head.rotation;
             var right=InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
@@ -364,6 +365,7 @@ namespace ZhiZai.Robotics
             left.TryGetFeatureValue(CommonUsages.primary2DAxisClick,out bool stick);
             if(ConsoleInput(left,right,g,t,a,b,x,reviewKey && !wasReview))
             {
+                if(direct!=null)grip=g;
                 wasReview=reviewKey;wasA=a;wasB=b;wasX=x;wasT=t;wasStick=stick;
                 return false;
             }

@@ -128,7 +128,13 @@ namespace ZhiZai.Robotics
         {
             if(gateClosed)return false;
             if(book!=null)foreach(var skill in book.items)
-                if(Replay(skill)){reused=true;return true;}
+                if(Replay(skill))
+                {
+                    mapped=skill;reused=true;
+                    review=skill.length==Current.FeedLength && skill.width==Current.FeedWidth &&
+                        skill.height==Current.height && skill.grams==Current.grams?"同规格复验通过":"跨规格复验通过";
+                    return true;
+                }
             float bottom=Mathf.Max(.46f,target.y+.075f);
             float gap=Current.training==CartonCase.WideTape?.11f:Gap;
             float shift=Current.training==CartonCase.Weighted?Current.FeedLength*.000054f:0;

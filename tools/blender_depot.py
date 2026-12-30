@@ -2,6 +2,7 @@
 
 import math
 import struct
+import sys
 from pathlib import Path
 
 import bpy
@@ -172,13 +173,22 @@ for y, length, paint in [(6.4, 6.2, 2), (-9, 4.45, 9)]:
             )
             bpy.context.object.data.materials.append(materials[8])
 finish("Bays")
-target = root / "local-data" / "Depot.blend"
+stem, parts = "Depot", ["Hall", "Racks", "Bays"]
+if "--direct" in sys.argv:
+    sys.path.insert(0, str(root / "tools"))
+    from vr_dock import build
+
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.ops.object.delete()
+    build(block, finish)
+    stem, parts = "VrDock", ["Liner", "Workshop"]
+target = root / "local-data" / (stem + ".blend")
 target.parent.mkdir(exist_ok=True)
 bpy.ops.wm.save_as_mainfile(filepath=str(target))
 bpy.context.view_layer.update()
-with (root / "unity/Assets/Resources/Depot.bytes").open("wb") as fp:
-    fp.write(struct.pack("<II", 0x314D5A5A, 3))
-    for name in ["Hall", "Racks", "Bays"]:
+with (root / f"unity/Assets/Resources/{stem}.bytes").open("wb") as fp:
+    fp.write(struct.pack("<II", 0x314D5A5A, len(parts)))
+    for name in parts:
         vertices = bytearray()
         indices = []
         for obj in bpy.context.scene.objects:

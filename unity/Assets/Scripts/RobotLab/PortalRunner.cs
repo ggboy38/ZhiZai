@@ -105,7 +105,8 @@ namespace ZhiZai.Robotics
                         continue;
                     }
                     running=true;
-                    if(i==0 && dock && !check && !xr && offline!=null &&
+                    if(i==0 && dock && !check && !xr && offline=="DockPractice" && Array.IndexOf(Environment.GetCommandLineArgs(),"-vr-practice")>=0)Trial(4);
+                    else if(i==0 && dock && !check && !xr && offline!=null &&
                         Array.IndexOf(Environment.GetCommandLineArgs(),"-direct-bay")>=0)Trial(Array.IndexOf(Environment.GetCommandLineArgs(),"-full-bay")>=0?3:0);
                     if(dock && !check && labQueued && cycle.CanInspect)EnterLab();
                     if(check)

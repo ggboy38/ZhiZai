@@ -11,10 +11,10 @@ MODEL = Path(__file__).resolve().parents[1] / "unity/Assets/Resources/Industrial
 VERTEX = struct.Struct("<3f3b6B")
 
 
-def read_meshes():
-    data = io.BytesIO(MODEL.read_bytes())
-    assert data.read(8) == b"ZZM1\x0a\0\0\0"
-    for _ in range(10):
+def read_meshes(model=MODEL, parts=10):
+    data = io.BytesIO(model.read_bytes())
+    assert data.read(8) == struct.pack("<4sI", b"ZZM1", parts)
+    for _ in range(parts):
         name = data.read(data.read(1)[0]).decode("ascii")
         n, count = struct.unpack("<ii", data.read(8))
         assert 3 <= n <= 65535 and 3 <= count <= 300000 and count % 3 == 0
@@ -24,6 +24,13 @@ def read_meshes():
         assert max(indices) < n
         yield name, points, indices
     assert not data.read()
+
+
+def test_direct_workshop_geometry():
+    meshes = list(read_meshes(MODEL.with_name("VrDock.bytes"), 2))
+    assert [name for name, _, _ in meshes] == ["Liner", "Workshop"]
+    assert sum(len(idx) // 3 for _, _, idx in meshes) < 18000
+    assert all(math.isfinite(x) for _, pts, _ in meshes for v in pts for x in v[:3])
 
 
 def test_cell_units_and_limits():

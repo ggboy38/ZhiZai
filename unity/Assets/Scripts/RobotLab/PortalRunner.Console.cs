@@ -17,7 +17,7 @@ namespace ZhiZai.Robotics
         float routeHeight,routeSide,firstHeight,firstSide,firstSpan,firstAngle,startYaw,startScale;
         Vector3 dragStart;
         string routeReason;
-        readonly string[] commands={"供料工位","龙门码垛","整车总览","配载沙盘","车厢复核","新箱复核","挡板演练","预约示教","箱型","ROBOT LAB","车厢直装试验"};
+        readonly string[] commands={"供料工位","龙门码垛","整车总览","配载沙盘","车厢复核","新箱复核","挡板演练","预约示教","箱型","ROBOT LAB","车厢直装试验","三箱实操","调度中心","异常接管"};
         readonly string[] stages={"待示教","接近箱面","双盘吸合","提箱","沿轨搬运","下放","释放","退让","回程","交接完成"};
 
         TextMesh Sign(string name,Transform parent,float size,float width,float height,bool dark)
@@ -128,6 +128,8 @@ namespace ZhiZai.Robotics
             if(direct!=null)return TrialText();
             if(labOpen)return LabText();
             if(status=="CONNECTION LOST")return "回执中断\n恢复连接后按 A 重试";
+            if(station==2 && paused && motion!=null && !complete)
+                return $"调度中心    第 {motion.job.truck} 车    {motion.job.pallet}\n已验收 {verified}/{total} 箱    本托 {motion.job.items.Length} 箱\n左扳机 选择工位    A 继续作业";
             if(station>=3)
             {
                 if(view.HasSwap)return SwapInfo();
@@ -211,6 +213,9 @@ namespace ZhiZai.Robotics
         }
         void Command(int code)
         {
+            if(code==11){if(offline=="DockPractice")Trial(4);else Notice("请进入离线练习");return;}
+            if(code==12){paused=true;Go(2);return;}
+            if(code==13){Trial(1);return;}
             if(code==10){Trial(0);return;}
             if(code==9){if(labQueued)labQueued=false;else RequestLab();return;}
             if(code<5){Go(code);return;}
@@ -259,6 +264,7 @@ namespace ZhiZai.Robotics
                 DesktopTrial();
                 return true;
             }
+            if(offline=="DockPractice" && Input.GetKeyDown(KeyCode.U)){Trial(4);return true;}
             if(Input.GetKeyDown(KeyCode.J)){Trial(0);return true;}
             if(Input.GetKeyDown(KeyCode.L)){RequestLab();return true;}
             if(Input.GetKeyDown(KeyCode.M))Go(station==3?0:3);
@@ -286,6 +292,11 @@ namespace ZhiZai.Robotics
             if(cycle==null || view==null)return false;
             if(direct!=null)
             {
+                if(reviewMenuRelease)
+                {
+                    if(left.TryGetFeatureValue(CommonUsages.triggerButton,out bool down) && down)return true;
+                    reviewMenuRelease=false;
+                }
                 left.TryGetFeatureValue(CommonUsages.primary2DAxisClick,out bool teachKey);
                 HeadsetTrial(left,right,g,t,a,b,x,suggest,teachKey);
                 return true;
@@ -326,21 +337,23 @@ namespace ZhiZai.Robotics
                 {
                     choice=(choice+(stick.y>0?commands.Length-1:1))%commands.Length;stickHeld=true;Pulse(.1f);
                 }
-                string body="<color=#1863C7>智载空间   /   工位</color>";
-                for(int i=0;i<commands.Length;i++)
+                int first=choice/7*7;
+                string body=$"<color=#1863C7>工位 {first/7+1}/2   {motion.job.pallet}   {verified}/{total} 箱</color>";
+                for(int i=first;i<first+7;i++)
                 {
                     string row=commands[i];
+                    if(i==11 && offline!="DockPractice")row+="  仅练习";
                     if(i==5)row+=review?"   开":"   关";
                     if(i==6)row+=lane!=0?"   工位锁定":offline==null?"   仅离线":gateNext?"   开":"   关";
                     if(i==9 && labQueued)row+="   取消预约";
                     if(i==8)row+="   "+(offline==null?"仅离线":cases[(int)sample]);
                     body+="\n"+(choice==i?"<color=#165DE0>【 "+row+" 】</color>":row);
                 }
-                wrist.text=body;
+                wrist.text=body+"\n摇杆切换   右扳机进入";
                 if(t && !wasT)
                 {
                     Command(choice);
-                    if(choice==3 || choice==10)reviewMenuRelease=true;
+                    if(choice==3 || choice>=10)reviewMenuRelease=true;
                 }
                 return true;
             }
@@ -442,7 +455,7 @@ namespace ZhiZai.Robotics
                 $"验收 {verified}/{total} 箱    {speed}x    "+(paused?"已暂停":complete?"完成":"运行中")+
                 $"\n{status}\n地轨 {railCount+(complete?0:cycle.transfers)} 箱    复用 {reusedCount+(complete?0:cycle.reuses)} 次";
             GUI.Label(new Rect(32,61,312,82),fault??prompt,text);
-            GUI.Label(new Rect(32,140,308,34),direct!=null?(direct.manual?"R 调平   [ ] 间距   Shift 微调":"G 开关门   O 占位   F 封带   试装"):labOpen?"回车执行   T 示教   Esc 返回":station>=3?(revisionNote??"H 推荐换位   右键旋转   滚轮缩放"):cycle.Carrying?"A / D 横移    到位后回车放箱":cycle.Preview?"WASD 移动   [ ] 间距   回车试抓":"T 预约示教     G 挡板演练    R 复核",text);
+            GUI.Label(new Rect(32,140,308,34),direct!=null?(direct.lesson!=null?"三箱实操   T 接管   空格放行":direct.manual?"R 调平   [ ] 间距   Shift 微调":"G 开关门   O 占位   F 封带   试装"):labOpen?"回车执行   T 示教   Esc 返回":station>=3?(revisionNote??"H 推荐换位   右键旋转   滚轮缩放"):cycle.Carrying?"A / D 横移    到位后回车放箱":cycle.Preview?"WASD 移动   [ ] 间距   回车试抓":"T 预约示教     G 挡板演练    R 复核",text);
             if(editing)DrawManifest(text,button);
             GUILayout.BeginArea(new Rect(16,Screen.height-62,Screen.width-32,50));
             GUILayout.BeginHorizontal();
@@ -451,13 +464,13 @@ namespace ZhiZai.Robotics
             {
                 if(!editing && selectedSeat<0 && !direct.manual)
                 {
-                    if(!direct.Finished && !direct.Hold && Press(trialRunning?"暂停":"开始"))ToggleTrial();
+                    if(!direct.Finished && !direct.Hold && Press(trialRunning?"暂停":direct.Awaiting?"复验放行":"开始"))ToggleTrial();
                     if(!direct.Finished && Press("接管 T"))TakeTrial();
-                    if(direct.CanReserve && Press(direct.reserveNext?"取消留位 H":"留位 H"))direct.ToggleReserve();
-                    if(!trialRunning && Press("重置换场 B"))NextTrial();
-                    if(direct.AtHome && !direct.Finished && Press("选位 C"))SelectSeat(0,0);
-                    if(direct.AtHome && !direct.Finished && Press("改箱"))Manifest(false);
-                    if(Press("插单"))Manifest(true);
+                    if(direct.lesson==null && direct.CanReserve && Press(direct.reserveNext?"取消留位 H":"留位 H"))direct.ToggleReserve();
+                    if(direct.lesson==null && !trialRunning && Press("重置换场 B"))NextTrial();
+                    if(direct.lesson==null && direct.AtHome && !direct.Finished && Press("选位 C"))SelectSeat(0,0);
+                    if(direct.lesson==null && direct.AtHome && !direct.Finished && Press("改箱"))Manifest(false);
+                    if(direct.lesson==null && Press("插单"))Manifest(true);
                     if(Press(speed+"x"))speed=speed==1?4:speed==4?12:speed==12?32:1;
                 }
                 if(direct.manual && Press(direct.pose.held?"确认放置":"确认吸合"))SealOrDrop();
@@ -490,6 +503,7 @@ namespace ZhiZai.Robotics
                 if(Press(paused?"继续":"暂停"))paused=!paused;
                 if(Press("视角"))view.Next();
                 if(Press("配载沙盘"))Go(3);
+                if(running && offline=="DockPractice" && Press("三箱实操 U"))Trial(4);
                 if(running && Press("车厢直装 J"))Trial(0);
                 if(Press(labQueued?"取消预约":"ROBOT LAB")){if(labQueued)labQueued=false;else RequestLab();}
                 if(Press("预约示教"))Teach();

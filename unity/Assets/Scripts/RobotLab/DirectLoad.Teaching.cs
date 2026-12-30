@@ -10,6 +10,7 @@ namespace ZhiZai.Robotics
         public int length,width,height,grams;
         public string source,code;
         public float u,v,gap,bottom;
+        public Vector3 destination;
         public Vector3[] path;
     }
 
@@ -54,7 +55,7 @@ namespace ZhiZai.Robotics
                 pose.phase=="释放" || !Fits(slot,out _))return false;
             if(route.Count>cursor)route.RemoveRange(cursor+1,route.Count-cursor-1);
             if(route.Count==0)route.Add(pose);
-            guided=0;manual=true;reason=null;reused=false;candidate=null;
+            guided=0;manual=true;denied=null;mapped=null;reason=null;reused=false;candidate=null;
             return true;
         }
         public bool Guide(Pose desired,float gap)
@@ -66,10 +67,13 @@ namespace ZhiZai.Robotics
             if(pose.held && pose.center.y-Current.height*.0005f<RailFeed.Table+.012f &&
                 Mathf.Abs(pose.center.x-X)<.29f && Mathf.Abs(pose.center.z-Feed)<.30f &&
                 (Mathf.Abs(end.x-pose.tip.x)>.0001f || Mathf.Abs(end.z-pose.tip.z)>.0001f))
+            {
+                if(end.y<=pose.tip.y)return Deny("先向上提箱");
                 end=new Vector3(pose.tip.x,end.y,pose.tip.z);
+            }
             var rotation=pose.held?Quaternion.identity:Quaternion.RotateTowards(pose.rotation,desired.rotation,1.2f);
             if(Quaternion.Angle(rotation,Quaternion.identity)>12 ||
-               !Solve(end,rotation,pose.held,false,"人工接管",pose,out var f))return false;
+               !Solve(end,rotation,pose.held,false,"人工接管",pose,out var f))return Deny("碰撞或关节限位");
             if((f.tip-pose.tip).sqrMagnitude<1e-10f && Quaternion.Angle(rotation,pose.rotation)<.01f)return true;
             route.Add(f);pose=f;cursor++;if(f.held)guided++;
             return true;
@@ -82,7 +86,7 @@ namespace ZhiZai.Robotics
             {
                 var d=pose.tip-Pick;
                 if(d.y<-.0001f || d.y>.012f || Quaternion.Angle(pose.rotation,Quaternion.identity)>1 ||
-                   !RailFeed.Seals(Current,d.z,d.x,spacing))return false;
+                   !RailFeed.Seals(Current,d.z,d.x,spacing))return Deny("检查箱面距离和双盘间距");
                 offset=new Vector3(d.x,0,d.z);
                 if(!Move(Pick+offset,"吸合",wait:9) || !Move(Pick+offset,"持箱",true))
                 {route.RemoveRange(cursor+1,route.Count-cursor-1);return false;}
@@ -90,8 +94,12 @@ namespace ZhiZai.Robotics
                 return true;
             }
             Vector3 delta=pose.tip-Drop;
-            if(Mathf.Abs(delta.x)>.035f || Mathf.Abs(delta.z)>.035f || delta.y<-.0001f || delta.y>.075f)return false;
-            if(!Return()){route.RemoveRange(cursor+1,route.Count-cursor-1);return false;}
+            if(Mathf.Abs(delta.x)>.035f || Mathf.Abs(delta.z)>.035f || delta.y<-.0001f || delta.y>.075f)return Deny("未到落点  保持吸合");
+            if(!Return())
+            {
+                route.RemoveRange(cursor+1,route.Count-cursor-1);
+                return Deny("退出路径受阻");
+            }
             if(guided<3){manual=false;return true;}
             var points=new List<Vector3>();
             for(int i=0;i<=cursor;i++)
@@ -103,19 +111,22 @@ namespace ZhiZai.Robotics
             }
             candidate=new DirectSkill{source=source,code=Current.code,length=Current.FeedLength,
                 width=Current.FeedWidth,height=Current.height,grams=Current.grams,path=points.ToArray(),
-                bottom=target.y,gap=spacing,u=offset.x/(Current.FeedWidth*.001f),v=offset.z/(Current.FeedLength*.001f)};
-            manual=false;
+                destination=target,bottom=target.y,gap=spacing,u=offset.x/(Current.FeedWidth*.001f),v=offset.z/(Current.FeedLength*.001f)};
+            approved=true;manual=false;
             return true;
         }
 
         bool Replay(DirectSkill s)
         {
+            review="箱规或重量超限";
             if(s==null || (s.source!="vr" && s.source!="desktop") || s.path==null ||
                 s.path.Length<2 || s.path.Length>6000 || s.grams<=0 || s.grams>6000 ||
                 Math.Abs((long)s.grams-Current.grams)>750 || s.length<160 || s.width<160 || s.height<80 ||
                 Mathf.Abs(s.length-Current.FeedLength)>100 || Mathf.Abs(s.width-Current.FeedWidth)>100 ||
                 Mathf.Abs(s.height-Current.height)>160)return false;
+            review="吸盘接触不合格";
             if(!Begin(s.gap,new Vector3(s.u*Current.FeedWidth,0,s.v*Current.FeedLength)*.001f))return false;
+            review="持箱路径受阻";
             float high=0;
             foreach(var p in s.path)
             {
@@ -124,6 +135,7 @@ namespace ZhiZai.Robotics
                 if(Vector3.Distance(tip,route[route.Count-1].tip)>.26f || !Move(tip,"复用示教",true))return false;
                 high=Mathf.Max(high,p.y);
             }
+            review="下放或退出受阻";
             if(Vector3.Distance(route[route.Count-1].tip,Drop)>.1f || !Return())return false;
             clearance=high;detour=false;return true;
         }

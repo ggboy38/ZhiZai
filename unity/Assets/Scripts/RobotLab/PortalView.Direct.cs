@@ -8,6 +8,18 @@ namespace ZhiZai.Robotics
         public static readonly Vector3 Bay=new Vector3(0,0,62);
         Transform bay,targetSlot,reservation,basePlate,mast,barrier,marker,tipGuide;
         int intrusions;
+        LineRenderer taughtPath,replayPath;
+        int previewIndex=-1;
+        Transform readyDot;
+        LineRenderer LessonLine(string name,Color c)
+        {
+            var line=Group(bay,name,Vector3.zero).gameObject.AddComponent<LineRenderer>();
+            line.sharedMaterial=Resources.Load<Material>("Pointer");
+            line.startColor=line.endColor=c;
+            line.startWidth=line.endWidth=.014f;
+            line.useWorldSpace=false;line.positionCount=0;
+            return line;
+        }
         readonly List<Transform> marks=new List<Transform>();
         DockModel directArm;
         readonly List<Transform> loose=new List<Transform>();
@@ -24,10 +36,11 @@ namespace ZhiZai.Robotics
         public DirectLoad OpenBay(int truck,int scenario,DirectBook book=null)
         {
             CloseBay();
-            var sim=scenario==3?new DirectLoad(JsonUtility.FromJson<PortalOrder>(
+            var sim=scenario==4?DirectLoad.Practice(order):scenario==3?new DirectLoad(JsonUtility.FromJson<PortalOrder>(
                 Resources.Load<TextAsset>("Dock180").text),1,scenario,book):new DirectLoad(order,truck,scenario,book);
             bay=Group(root,"Direct loading",Bay);
             float length=sim.depth;
+            IndustrialModel.Workshop(bay,new Vector3(sim.width/2.44f,sim.height/2.45f,length/9.2f));
             Part(bay,"Deck",new Vector3(0,-.05f,length/2),new Vector3(sim.width,.1f,length),Metal);
             Part(bay,"Dock",new Vector3(-.5f,-.065f,-1.12f),new Vector3(4,.13f,2.24f),Blue);
             Part(bay,"Infeed",DirectLoad.Table.center,DirectLoad.Table.size,Blue);
@@ -59,6 +72,13 @@ namespace ZhiZai.Robotics
             reservation=Part(bay,"Next",Vector3.zero,targetSlot.localScale,Gold);
             marker=Part(bay,"Selection",Vector3.zero,new Vector3(.54f,.012f,.53f),"1263EB");
             tipGuide=Part(bay,"Grip target",Vector3.zero,new Vector3(.032f,.003f,.032f),Mint,true);
+            readyDot=Part(bay,"Aligned",Vector3.zero,new Vector3(.066f,.006f,.066f),"25FCA4",true);
+            previewIndex=-1;
+            if(sim.lesson!=null)
+            {
+                taughtPath=LessonLine("Taught",new Color(1,.57f,.04f));
+                replayPath=LessonLine("Revalidated",new Color(.04f,.95f,.91f));
+            }
             directArm=new DockModel(bay);
             DrawBay(sim);
             return sim;
@@ -81,6 +101,20 @@ namespace ZhiZai.Robotics
                         location.y=Mathf.Max(location.y,b.max.y);
                 marker.localPosition=location+Vector3.up*.008f;
             }
+            if(sim.lesson!=null)
+            {
+                bool show=sim.Awaiting && sim.reused;
+                taughtPath.enabled=replayPath.enabled=show;
+                if(show && previewIndex!=sim.Count)
+                {
+                    previewIndex=sim.Count;
+                    var raw=sim.Trace(true);var adjusted=sim.Trace(false);
+                    taughtPath.positionCount=raw.Length;taughtPath.SetPositions(raw);
+                    replayPath.positionCount=adjusted.Length;replayPath.SetPositions(adjusted);
+                }
+            }
+            readyDot.gameObject.SetActive(sim.Ready);
+            if(sim.Ready)readyDot.localPosition=(p.held?sim.Drop:sim.Pick)+Vector3.up*.007f;
             tipGuide.gameObject.SetActive(sim.manual && !p.held);
             if(sim.manual && !p.held)tipGuide.localPosition=sim.Pick+Vector3.up*.002f;
             targetSlot.gameObject.SetActive(!sim.Finished);
