@@ -31,6 +31,20 @@ public static class DockCheck
         finally{UnityEngine.Object.DestroyImmediate(root);}
     }
 
+    static void Finish(DirectLoad sim)
+    {
+        int steps=0;
+        while(!sim.Finished && !sim.Hold && steps++<400000)
+        {
+            var last=sim.pose;
+            sim.Step();
+            Require(Arm.Legal(sim.pose.joints) && Vector3.Distance(last.tip,sim.pose.tip)<.021f,"direct jump");
+            if(sim.pose.held)Require((sim.pose.center+Vector3.up*sim.boxes[sim.Count].height*.0005f+
+                sim.offset-sim.pose.tip).magnitude<.0002f,"lost seal");
+        }
+        Require(sim.Finished,"direct stall "+sim.Count+" "+sim.reason);
+    }
+
     static void DirectCheck(PortalOrder order)
     {
         for(int scenario=0;scenario<3;scenario++)
@@ -38,25 +52,105 @@ public static class DockCheck
             var sim=new DirectLoad(order,1,scenario);
             if(scenario==2)
             {
-                Require(sim.Finished && sim.reason=="进出路径受阻" && sim.Count==0 && sim.pose.joints==null,"low door");
+                Require(sim.Hold && sim.Count==0 && !sim.pose.held,"low door");
                 Debug.Log("DIRECT_BLOCKED no dispatch");continue;
             }
-            Require(!sim.Finished && sim.skipped==scenario,"slot "+sim.reason);
-            Require(Mathf.Abs(sim.clearance-(scenario==0?.46f:.535f))<.0001f,"barrier");
-            int steps=0;
-            while(!sim.Finished && steps++<40000)
+            Finish(sim);
+            Require(sim.Count==32 && sim.layers>=2 && sim.columns>=3,"direct count "+sim.Count+" "+sim.layers+" "+sim.columns);
+            for(int i=0;i<sim.Count;i++)
             {
-                var last=sim.pose;
-                sim.Step();
-                Require(Arm.Legal(sim.pose.joints) && Vector3.Distance(last.tip,sim.pose.tip)<.021f,"direct jump");
-                if(sim.pose.held)
-                    Require(Vector3.Distance(sim.pose.center+Vector3.up*sim.boxes[sim.Count].height*.0005f,sim.pose.tip)<.0002f,"lost seal");
+                var b=sim.placed[i];b.Expand(-.0004f);
+                for(int j=0;j<i;j++)Require(!b.Intersects(sim.placed[j]),"overlap");
+                Require(b.min.y<.001f || sim.placed.Exists(t=>Mathf.Abs(t.max.y-b.min.y)<.001f &&
+                    t.min.x<=b.min.x && t.min.z<=b.min.z && t.max.x>=b.max.x && t.max.z>=b.max.z),"unsupported");
             }
-            Require(sim.Count==15-scenario && sim.reason=="本列已满","direct count "+sim.Count+" "+sim.reason);
-            Require(sim.placed[0].center.z>8 && sim.placed[sim.Count-1].center.z<.6f,"longitudinal");
-            Require(order.jobs[0].done==false && !order.jobs[0].started,"trial changed order");
-            Debug.Log($"DIRECT_OK scenario={scenario} count={sim.Count} ticks={steps} first={sim.placed[0].center.z} last={sim.placed[sim.Count-1].center.z}");
+            Require(!order.jobs[0].done && !order.jobs[0].started,"trial changed order");
+            Debug.Log($"DIRECT_OK scenario={scenario} count={sim.Count} layers={sim.layers} columns={sim.columns} detours={sim.detours}");
         }
+    }
+
+    static void EventCheck(PortalOrder order)
+    {
+        var s=new DirectLoad(order,1,0,new DirectBook());
+        int old=s.slot;
+        Require(s.Zone(old) && s.slot!=old && !s.Select(old),"keep out");
+        Require(s.Select(s.slot) && s.FailSeal() && s.spacing>.104f,"regrip");
+        for(int i=0;i<300 && !s.pose.held;i++)s.Step();
+        var suspended=s.pose.center;
+        Require(s.pose.held && s.GateEvent() && s.Hold,"close gate");
+        s.Step();
+        Require(suspended==s.pose.center && s.GateEvent() && !s.Hold,"safe resume");
+        for(int i=0;i<800 && s.pose.tip.z<2;i++)s.Step();
+        suspended=s.pose.center;
+        old=s.slot;
+        Require(s.Occupy() && !s.Hold && s.slot!=old && s.pose.center==suspended,"held reroute");
+        for(int i=0;i<3000 && s.Count==0;i++)s.Step();
+        Require(s.Count==1,"first placement");
+        var frozen=s.placed[0];
+        var changed=s.Current.Sample(CartonCase.Normal);
+        changed.height=245;
+        Require(!s.Revise(s.boxes[0],4,false) && s.Revise(changed,3,false),"measurement");
+        changed.code="RUSH-1";
+        Require(s.Revise(changed,6,true) && !s.Revise(changed,6,true),"insert");
+        Finish(s);
+        Require(s.Count==33 && s.placed[0]==frozen,"frozen reroute");
+        Debug.Log("DIRECT_REPLAN_OK jam, reseal, reassign under load, remeasure, add, stop, immutable prefix");
+    }
+
+    static PortalOrder DirectOrder(PortalOrder original,int count,int limit=30000)
+    {
+        var items=new PortalOrder.Item[count];
+        for(int i=0;i<count;i++)
+            items[i]=new PortalOrder.Item{code="D"+i.ToString("D3"),length=490,width=380,
+                height=190,grams=6000,limit=limit,vacuum=true};
+        return new PortalOrder{vehicle=original.vehicle,jobs=new[]{new PortalOrder.Job{truck=1,stop=3,items=items}}};
+    }
+
+    static void DirectTeaching(PortalOrder order)
+    {
+        var book=new DirectBook();
+        var sim=new DirectLoad(DirectOrder(order,1),1,0,book);
+        Require(sim.Take() && !sim.Confirm("desktop"),"grip in air");
+        void Hand(Vector3 end)
+        {
+            for(int i=0;i<1600 && (end-sim.pose.tip).magnitude>.0001f;i++)
+                Require(sim.Guide(new Pose(end,Quaternion.identity),.096f),"guide "+sim.pose.tip+" to "+end);
+            Require((end-sim.pose.tip).magnitude<.0001f,"motion timeout");
+        }
+        Hand(sim.Pick);
+        Require(sim.Confirm("desktop") && sim.sealing && !sim.pose.held,"vacuum dwell");
+        for(int k=0;k<10;k++)sim.Step();
+        Require(!sim.sealing && sim.pose.held && !sim.Confirm("desktop"),"seal/early drop");
+        Hand(sim.Pick+Vector3.up*.16f);
+        Hand(new Vector3(sim.target.x,sim.pose.tip.y,DirectLoad.Feed));
+        Hand(new Vector3(sim.target.x,sim.pose.tip.y,sim.goal));
+        Hand(sim.Drop+Vector3.up*.04f);
+        Require(sim.Confirm("desktop") && book.items.Count==0,"unverified skill");
+        Finish(sim);
+        Require(book.items.Count==1,"skill after return");
+        var changed=DirectOrder(order,1);
+        var carton=changed.jobs[0].items[0];
+        carton.length=550;carton.width=320;carton.height=340;carton.grams=5500;
+        var replay=new DirectLoad(changed,1,0,book);
+        Finish(replay);
+        Require(replay.reuses==1,"cross-size transfer");
+        carton.grams=4100;
+        Require(!new DirectLoad(changed,1,0,book).reused,"reject weight");
+        carton.grams=5500;
+        Require(!new DirectLoad(changed,1,2,book).reused,"reject blocked");
+        Debug.Log("DIRECT_TEACH_OK simulated 490x380x190 to 550x320x340 rejected overweight delta and blocked door");
+        var fleet=new DirectLoad(JsonUtility.FromJson<PortalOrder>(Resources.Load<TextAsset>("Dock180").text),1,3);
+        Finish(fleet);
+        System.IO.Directory.CreateDirectory("dist");
+        System.IO.File.WriteAllText("dist/direct-180.json",fleet.Report());
+        Require(fleet.Count==180 && fleet.placed[179].center.z<.6f,"full bay");
+        var weak=new DirectLoad(DirectOrder(order,3,0),1,0);
+        Finish(weak);
+        Require(weak.layers==1,"load limit");
+        var limited=new DirectLoad(DirectOrder(order,3,6000),1,0);
+        Finish(limited);
+        Require(limited.layers==2,"cumulative load limit");
+        Debug.Log("DIRECT_FULL_OK 4 x 15 x 3 = 180, zero and cumulative support");
     }
 
     public static void Run()
@@ -74,12 +168,15 @@ public static class DockCheck
                 if(name=="DockPractice")
                 {
                     DirectCheck(order);
+                    EventCheck(order);
+                    DirectTeaching(order);
                     var trial=view.OpenBay(1,0);
-                    while(!trial.pose.held)trial.Step();
-                    trial.reserveNext=true;
-                    while(trial.Count==0)trial.Step();
+                    for(int k=0;k<500 && !trial.pose.held;k++)trial.Step();
+                    Require(trial.pose.held,"no pickup");
+                    trial.ToggleReserve();
+                    for(int k=0;k<3000 && trial.Count==0;k++)trial.Step();
                     view.DrawBay(trial,true);
-                    Require(trial.reserved.Count==1 && Mathf.Abs(trial.goal-7.68f)<.001f,"reserved slot");
+                    Require(trial.reserved.Count==1 && trial.Count==1 && !trial.reserved.Contains(trial.slot),"reserved slot");
                     view.OpenBay(1,2);
                     view.CloseBay();
                     Debug.Log("DIRECT_RESERVED_OK");

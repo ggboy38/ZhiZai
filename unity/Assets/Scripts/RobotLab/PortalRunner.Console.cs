@@ -256,8 +256,7 @@ namespace ZhiZai.Robotics
             }
             if(direct!=null)
             {
-                TrialControl(Input.GetKeyDown(KeyCode.Space),Input.GetKeyDown(KeyCode.B),
-                    Input.GetKeyDown(KeyCode.X),Input.GetKeyDown(KeyCode.V),Input.GetKeyDown(KeyCode.H));
+                DesktopTrial();
                 return true;
             }
             if(Input.GetKeyDown(KeyCode.J)){Trial(0);return true;}
@@ -287,7 +286,8 @@ namespace ZhiZai.Robotics
             if(cycle==null || view==null)return false;
             if(direct!=null)
             {
-                TrialControl(a && !wasA,b && !wasB,x && !wasX,t && !wasT,suggest);
+                left.TryGetFeatureValue(CommonUsages.primary2DAxisClick,out bool teachKey);
+                HeadsetTrial(left,right,g,t,a,b,x,suggest,teachKey);
                 return true;
             }
             if(labOpen)
@@ -442,17 +442,26 @@ namespace ZhiZai.Robotics
                 $"验收 {verified}/{total} 箱    {speed}x    "+(paused?"已暂停":complete?"完成":"运行中")+
                 $"\n{status}\n地轨 {railCount+(complete?0:cycle.transfers)} 箱    复用 {reusedCount+(complete?0:cycle.reuses)} 次";
             GUI.Label(new Rect(32,61,312,82),fault??prompt,text);
-            GUI.Label(new Rect(32,140,308,34),direct!=null?"单列仿真    不计入装车回执":labOpen?"回车执行   T 示教   Esc 返回":station>=3?(revisionNote??"H 推荐换位   右键旋转   滚轮缩放"):cycle.Carrying?"A / D 横移    到位后回车放箱":cycle.Preview?"WASD 移动   [ ] 间距   回车试抓":"T 预约示教     G 挡板演练    R 复核",text);
+            GUI.Label(new Rect(32,140,308,34),direct!=null?(direct.manual?"R 调平   [ ] 间距   Shift 微调":"G 开关门   O 占位   F 封带   试装"):labOpen?"回车执行   T 示教   Esc 返回":station>=3?(revisionNote??"H 推荐换位   右键旋转   滚轮缩放"):cycle.Carrying?"A / D 横移    到位后回车放箱":cycle.Preview?"WASD 移动   [ ] 间距   回车试抓":"T 预约示教     G 挡板演练    R 复核",text);
+            if(editing)DrawManifest(text,button);
             GUILayout.BeginArea(new Rect(16,Screen.height-62,Screen.width-32,50));
             GUILayout.BeginHorizontal();
             bool Press(string caption)=>GUILayout.Button(caption,button,GUILayout.Height(41));
             if(direct!=null)
             {
-                if(!direct.Finished && Press(trialRunning?"暂停":"开始"))trialRunning=!trialRunning;
-                if(direct.CanReserve && Press(direct.reserveNext?"取消留位 H":"下位留空 H"))direct.reserveNext=!direct.reserveNext;
-                if(Press(eye==0?"全车 V":"近景 V"))eye=1-eye;
-                if(!trialRunning && Press("重置换场 B"))Trial((direct.scenario+1)%3);
-                if(Press("速度 "+speed+"x"))speed=speed==1?4:speed==4?12:speed==12?32:1;
+                if(!editing && selectedSeat<0 && !direct.manual)
+                {
+                    if(!direct.Finished && !direct.Hold && Press(trialRunning?"暂停":"开始"))ToggleTrial();
+                    if(!direct.Finished && Press("接管 T"))TakeTrial();
+                    if(direct.CanReserve && Press(direct.reserveNext?"取消留位 H":"留位 H"))direct.ToggleReserve();
+                    if(!trialRunning && Press("重置换场 B"))NextTrial();
+                    if(direct.AtHome && !direct.Finished && Press("选位 C"))SelectSeat(0,0);
+                    if(direct.AtHome && !direct.Finished && Press("改箱"))Manifest(false);
+                    if(Press("插单"))Manifest(true);
+                    if(Press(speed+"x"))speed=speed==1?4:speed==4?12:speed==12?32:1;
+                }
+                if(direct.manual && Press(direct.pose.held?"确认放置":"确认吸合"))SealOrDrop();
+                if(Press(eye==0?"全车 V":"近景 V"))Observe();
                 if(Press("返回工位 X"))LeaveTrial();
             }
             else if(view.HasSwap)

@@ -106,7 +106,7 @@ namespace ZhiZai.Robotics
                     }
                     running=true;
                     if(i==0 && dock && !check && !xr && offline!=null &&
-                        Array.IndexOf(Environment.GetCommandLineArgs(),"-direct-bay")>=0)Trial(0);
+                        Array.IndexOf(Environment.GetCommandLineArgs(),"-direct-bay")>=0)Trial(Array.IndexOf(Environment.GetCommandLineArgs(),"-full-bay")>=0?3:0);
                     if(dock && !check && labQueued && cycle.CanInspect)EnterLab();
                     if(check)
                     {

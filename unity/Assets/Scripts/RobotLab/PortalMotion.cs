@@ -17,7 +17,7 @@ namespace ZhiZai.Robotics
         [Serializable] public sealed class Route { public int truck; public Stop[] steps; }
         [Serializable] public sealed class Stop { public int stop,boxes,pallets,grams; public float[] center; public string[] unload; }
         public Job[] jobs;
-        [Serializable] public sealed class Truck { public int length,width,height,door_width,door_height; }
+        [Serializable] public sealed class Truck { public int length,width,height,door_width,door_height,capacity; }
         [Serializable] public sealed class Barrier { public int left,right,low,high; }
         [Serializable] public sealed class Job
         {
@@ -33,7 +33,8 @@ namespace ZhiZai.Robotics
         [Serializable] public sealed class Item
         {
             public string code,support;
-            public bool rotated;
+            public bool rotated,vacuum;
+            public int limit;
             [NonSerialized] public CartonCase training;
             public Item Sample(CartonCase kind)
             {

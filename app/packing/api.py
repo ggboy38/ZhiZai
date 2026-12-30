@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import Field
 
 from app.packing import Order, distribution, sample, solve
+from app.packing.direct import Trial, audit
 from app.packing.gantry import Receipt, make_job, trace
 from app.packing.replan import lateral, revise
 from app.planning import StrictModel
@@ -117,6 +118,9 @@ def router(database):
         db.execute(
             "CREATE TABLE IF NOT EXISTS revisions(parent TEXT PRIMARY KEY, child TEXT UNIQUE NOT NULL, request TEXT NOT NULL)"
         )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS direct_trials(id TEXT PRIMARY KEY, plan TEXT, report TEXT, summary TEXT)"
+        )
         return db
 
     def active(db, key):
@@ -209,10 +213,14 @@ def router(database):
             key = active(db, key)
             done = completed(db, key)
         o, result = portal_plan(key)
-        jobs = [
-            dict(**make_job(o, result, i), done=t["id"] in done, stop=t["stop"])
-            for i, t in enumerate(result["pallets"])
-        ]
+        cargo = {b.code: b for b in o.boxes}
+        jobs = []
+        for i, tray in enumerate(result["pallets"]):
+            task = make_job(o, result, i)
+            for item in task["items"]:
+                source = cargo[item["code"]]
+                item.update(limit=source.limit, vacuum=source.vacuum)
+            jobs.append(dict(**task, done=tray["id"] in done, stop=tray["stop"]))
         return {
             "id": key,
             "jobs": jobs,
@@ -355,6 +363,28 @@ def router(database):
             "count": len(plan["order"]["boxes"]),
         }
 
+    @api.post("/plans/{key}/direct")
+    def submit_direct(key: Key, report: Trial):
+        order, result = portal_plan(key)
+        data = report.model_dump()
+        uid = digest([key, data])
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if active(db, key) != key:
+                raise HTTPException(409, "作业已换版")
+            prior = db.execute("SELECT summary FROM direct_trials WHERE id=?", (uid,)).fetchone()
+            if prior:
+                return json.loads(prior[0])
+            try:
+                summary = audit(order, result, report, completed(db, key))
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            db.execute(
+                "INSERT INTO direct_trials VALUES(?,?,?,?)",
+                (uid, key, json.dumps(data), json.dumps(summary)),
+            )
+        return summary
+
     @api.get("/plans/{key}/progress")
     def progress(key: Key):
         plan = read(key)
@@ -362,9 +392,14 @@ def router(database):
             with closing(connect()) as db:
                 latest = active(db, key)
                 done = completed(db, key)
+                trial = db.execute(
+                    "SELECT summary FROM direct_trials WHERE plan=? ORDER BY rowid DESC LIMIT 1",
+                    (key,),
+                ).fetchone()
             trays = plan["result"]["pallets"]
             return {
                 "kind": "gantry",
+                **({"direct": json.loads(trial[0])} if trial else {}),
                 **({"successor": latest} if latest != key else {}),
                 "feed_lane": plan["order"].get("feed_lane", 0),
                 "count": len(plan["order"]["boxes"]),

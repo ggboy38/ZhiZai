@@ -67,7 +67,10 @@ namespace ZhiZai.Robotics
         public void Draw(RailFeed feed) => Draw(feed.Pivot,feed.joints,feed.spacing);
         public void Draw(Vector3 pos,float[] joints,float spacing)
         {
-            var rot=RailFeed.Facing;
+            Draw(pos,joints,spacing,RailFeed.Facing);
+        }
+        public void Draw(Vector3 pos,float[] joints,float spacing,Quaternion rot)
+        {
             mount.localPosition=pos-Vector3.up*.008f;
             for(int i=0;i<6;i++)
             {

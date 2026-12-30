@@ -96,7 +96,7 @@ function draw(){
  scene({trays:remaining,order,selected,step:info,focus,pick:id=>{if(id){selected=id;draw()}}});
 }
 function show(o,p,id=""){
- clearTimeout(poll);$("runs").textContent="";
+ clearTimeout(poll);$("runs").textContent="";$("directRun").hidden=true;
  order=o;plan=p;truck=step=0;selected="";focus=false;key=id;
  $("title").textContent=(o.gantry?"龙门入车 · ":"")+o.boxes.length+" 箱批量配载";
  const sizes=new Set(o.boxes.map(b=>[b.length,b.width,b.height].join(","))).size;
@@ -148,6 +148,11 @@ async function progress(){
      $("status").textContent="托位已调整，已同步新计划";
      await progress();
      return;
+   }
+   $("directRun").hidden=!q.direct;
+   if(q.direct){
+     const d=q.direct;
+     $("directRun").textContent="直装仿真复核 · 第 "+d.truck+" 车　"+d.count+" 箱　"+d.columns+" 列　最高 "+d.layers+" 层　变更 "+d.modified+" 箱　原单未覆盖 "+d.remaining+" 箱　不计入整托验收";
    }
    pending=q.pending.length>0;
    $("runs").textContent="已验收 "+q.verified+" / "+q.count+" 箱　人工处理 "+q.manual.length+" 托　"+(pending?"待执行 "+q.pending[0]:q.manual.length?"待人工交接":"整单仿真完成");

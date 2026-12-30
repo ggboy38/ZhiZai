@@ -1,41 +1,53 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using Item=ZhiZai.Robotics.PortalOrder.Item;
 
 namespace ZhiZai.Robotics
 {
-    // Independent dry run on a longitudinal rail, +Z into the bay. One floor lane.
-    public sealed class DirectLoad
+    // Bay coordinates in metres. The mast travels behind the tool, facing +Z.
+    public sealed partial class DirectLoad
     {
-        public const float RailX=.36f,X=-.21f,Feed=-.78f,Gap=.096f;
+        public const float X=-1.70f,Feed=-1.08f,Gap=.096f,Pitch=.60f;
         public readonly List<Item> boxes=new List<Item>();
         public readonly List<Bounds> fixtures=new List<Bounds>(),placed=new List<Bounds>();
+        public readonly List<string> deferred=new List<string>();
+        public readonly List<int> reserved=new List<int>();
+        readonly List<int> seats=new List<int>();
+        readonly Dictionary<string,int> stops=new Dictionary<string,int>();
+        readonly int capacity;
         public readonly float depth,width,height;
-        public readonly int truck,scenario,total;
+        public readonly int truck,scenario,lanes,rows;
+        public int total=>stops.Count;
         public int Count=>placed.Count;
-        public bool Finished=>reason!=null;
+        public int Stop=>stops[boxes[Count].code];
+        public bool Finished=>Count==boxes.Count;
+        public bool Hold=>reason!=null && !Finished;
         public string reason {get;private set;}
-        public int skipped {get;private set;}
-        public float goal {get;private set;}
-        public float clearance {get;private set;}
-        public struct Frame
-        {
-            public Vector3 pivot,tip,center;
-            public float[] joints;
-            public bool held;
-            public string phase;
-        }
-        public Frame pose {get;private set;}
-        readonly List<Frame> route=new List<Frame>();
-        readonly Vector3[] links=new Vector3[6];
-        int cursor;
-        static readonly Quaternion Facing=RailFeed.Facing;
+        public int layers,columns,detours,reuses,edits;
+        public int slot {get;private set;}
+        public Vector3 target {get;private set;}
+        public float goal=>target.z;
+        public Item Current=>boxes[Count];
+        public int mass {get;private set;}
+        public float lateral=>mass>0?moment/mass:0;
+        float moment;
+        static Vector3 Size(Item a)=>new Vector3(a.FeedWidth,a.height,a.FeedLength)*.001f;
+        public Vector3 Floor(int seat)=>new Vector3((seat%lanes-(lanes-1)*.5f)*Pitch,0,depth-.32f-seat/lanes*Pitch);
+        bool targetValid;
+        public bool AtHome=>cursor==0 && !pose.held && !manual;
+        public bool CanReserve=>!Finished && Count+1<boxes.Count;
+        int pending=-1;
+        public bool reserveNext=>pending>=0;
+        public int Pending=>pending;
 
-        public DirectLoad(PortalOrder order,int truck,int scenario)
+        public DirectLoad(PortalOrder order,int truck,int scenario,DirectBook book=null)
         {
-            this.truck=truck;this.scenario=scenario;
+            this.truck=truck;this.scenario=scenario;this.book=book;
             var v=order.vehicle;
-            depth=v.length*.001f;width=v.width*.001f;height=v.height*.001f;
+            depth=v.length*.001f;width=v.width*.001f;height=v.height*.001f;capacity=v.capacity;
+            lanes=Mathf.FloorToInt(width/Pitch);
+            rows=Mathf.Max(0,Mathf.FloorToInt((depth-.62f)/Pitch+.0001f)+1);
             float door=v.door_width>0?Mathf.Min(width,v.door_width*.001f):width;
             float top=v.door_height>0?Mathf.Min(height,v.door_height*.001f):height;
             if(scenario==2)top=Mathf.Min(top,.57f);
@@ -48,111 +60,151 @@ namespace ZhiZai.Robotics
             fixtures.Add(new Bounds(new Vector3(0,height+.04f,depth/2),new Vector3(width,.08f,depth)));
             fixtures.Add(new Bounds(new Vector3(0,height+(top-height)/2+.05f,0),new Vector3(width,height-top+.1f,.09f)));
             fixtures.Add(new Bounds(new Vector3(0,height/2,depth+.03f),new Vector3(width,height,.06f)));
-            fixtures.Add(new Bounds(new Vector3(RailX,.09f,(depth-1.1f)/2),new Vector3(.31f,.18f,depth+1.1f)));
-            if(scenario==1)
+            if(scenario==1 && lanes>0)
             {
-                fixtures.Add(new Bounds(new Vector3(X,.28f,depth-.32f),new Vector3(.53f,.56f,.48f)));
-                fixtures.Add(new Bounds(new Vector3(X,.25f,0),new Vector3(.57f,.50f,.07f)));
+                fixtures.Add(new Bounds(Floor(0)+Vector3.up*.28f,new Vector3(.53f,.56f,.48f)));
+                fixtures.Add(new Bounds(new Vector3(.3f,.63f,0),new Vector3(.45f,1.26f,.10f)));
             }
-            foreach(var job in order.jobs)
-                if(job.truck==truck && !job.done && !job.started)
-                    foreach(var a in job.items)
+            foreach(var j in order.jobs)
+                if(j.truck==truck && !j.done && !j.started)
+                    foreach(var a in j.items)
                     {
-                        total++;
-                        if(RailFeed.Seals(a,0,0,Gap))boxes.Add(a);
+                        stops.Add(a.code,j.stop);
+                        if(!a.vacuum || !RailFeed.Accepts(a)){deferred.Add(a.code);continue;}
+                        boxes.Add(a);
                     }
-            goal=depth-.32f;
-            if(depth>9.2f+.0001f || width<1.1f || door<1.1f)reason="轨道或门宽不适配";
-            else Plan();
-        }
-
-        void Plan()
-        {
-            if(Count==boxes.Count){reason=Count==0?"没有可试装箱":"可用箱已装完";return;}
-            var a=boxes[Count];
-            Vector3 size=new Vector3(a.FeedLength,a.height,a.FeedWidth)*.001f;
-            for(;goal>=.30f;goal-=.60f)
-            {
-                var slot=new Bounds(new Vector3(X,size.y/2,goal),size);
-                if(fixtures.Exists(b=>b.Intersects(slot)) || placed.Exists(b=>b.Intersects(slot))){skipped++;continue;}
-                // The door is shared by every slot. A failed crossing cannot be fixed by shortening travel.
-                if(!TryRoute(size,.46f) && !TryRoute(size,.535f))
-                {
-                    route.Clear();reason="进出路径受阻";return;
-                }
-                cursor=0;pose=route[0];return;
-            }
-            reason="本列已满";
-        }
-
-        // Reservations affect the next dispatch only. Never rewrite a route under load.
-        public bool reserveNext;
-        public readonly List<float> reserved=new List<float>();
-        public bool CanReserve=>!Finished && goal>=.90f && Count+1<boxes.Count;
-        public void Step()
-        {
-            if(Finished)return;
-            pose=route[++cursor];
-            if(cursor<route.Count-1)return;
-            var a=boxes[Count];
-            placed.Add(new Bounds(pose.center,new Vector3(a.FeedLength,a.height,a.FeedWidth)*.001f));
-            goal-=.60f;
-            if(reserveNext)
-            {
-                reserved.Add(goal);goal-=.60f;skipped++;reserveNext=false;
-            }
+            SortPending();
             Plan();
         }
 
-        // Preflight the round trip before suction. Only execute a fully validated joint sequence.
-        bool TryRoute(Vector3 size,float lift)
+        void SortPending()
         {
-            route.Clear();
-            clearance=lift;
-            float y=.84f,z=Feed;
-            bool Move(float endY,float endZ,string phase,bool held=false,bool released=false,int wait=1)
-            {
-                int n=Mathf.Max(wait,Mathf.CeilToInt(Mathf.Max(Mathf.Abs(y-endY)/.005f,Mathf.Abs(z-endZ)/.02f)));
-                for(int i=1;i<=n;i++)
-                {
-                    float t=(float)i/n;
-                    Vector3 tip=new Vector3(X,Mathf.Lerp(y,endY,t),Mathf.Lerp(z,endZ,t));
-                    var pivot=new Vector3(RailX,.35f,tip.z);
-                    var local=new Pose(Quaternion.Inverse(Facing)*(tip+Vector3.up*.026f-pivot),Quaternion.identity);
-                    if(Arm.Solve(local,out var q)!=null)return false;
-                    if(route.Count>0)for(int k=0;k<6;k++)
-                        if(Mathf.Abs(q[k]-route[route.Count-1].joints[k])>Arm.Dt*Arm.Rate)return false;
-                    var tcp=Arm.FK(q,links);
-                    for(int k=0;k<6;k++)links[k]=pivot+Facing*links[k];
-                    var actual=pivot+Facing*(tcp.position-tcp.rotation*Vector3.up*.026f);
-                    if(Vector3.Distance(tip,actual)>.00015f)return false;
-                    Vector3 center=held?actual-Vector3.up*(size.y/2):
-                        new Vector3(X,(released?0:RailFeed.Table)+size.y/2,released?goal:Feed);
-                    if(!Clear(pivot,actual,new Bounds(center,size)))return false;
-                    route.Add(new Frame{pivot=pivot,tip=actual,center=center,joints=q,held=held,phase=phase});
-                }
-                y=endY;z=endZ;return true;
-            }
-            return Move(y,z,"待抓取") && Move(RailFeed.Table+size.y,z,"对位") &&
-                Move(y,z,"吸合",wait:9) && Move(lift+size.y,z,"提箱",true) &&
-                Move(y,goal,"进车",true) && Move(size.y,z,"下放",true) &&
-                Move(y,z,"释放",true,wait:9) && Move(lift+size.y,z,"退让",released:true) &&
-                Move(y,Feed,"出车",released:true) && Move(.84f,z,"回位",released:true);
+            int start=Count+(AtHome?0:1);
+            if(start>=boxes.Count)return;
+            boxes.Sort(start,boxes.Count-start,Comparer<Item>.Create((a,b)=>{
+                int c=stops[b.code].CompareTo(stops[a.code]);
+                if(c==0)c=b.grams.CompareTo(a.grams);
+                if(c==0)c=(b.length*b.width).CompareTo(a.length*a.width);
+                return c==0?string.CompareOrdinal(a.code,b.code):c;
+            }));
         }
 
-        bool Clear(Vector3 pivot,Vector3 tip,Bounds carton)
+        // Above any support, cumulative load must fit every carton underneath it.
+        bool Fits(int seat,out Vector3 landing)
         {
-            var mount=new Bounds(pivot-Vector3.up*.08f,new Vector3(.33f,.18f,.36f));
-            var bar=new Bounds(tip+Vector3.up*.073f,new Vector3(.09f,.053f,.18f));
-            bool Hits(Bounds b)=>Cell.Hits(pivot,links[0],.075f,b) || Cell.Hits(links[0],links[1],.052f,b) ||
-                Cell.Hits(links[1],links[2],.05f,b) || bar.Intersects(b) || mount.Intersects(b);
-            if(carton.min.y<-.00015f || tip.y<carton.max.y-.00015f || Hits(carton))return false;
-            bool Blocked(Bounds b)=>carton.Intersects(b) || Hits(b) || Cell.Hits(links[2],tip,.024f,b);
-            // The carriage rides on fixture 7, the rail itself.
-            for(int i=0;i<fixtures.Count;i++)
-                if(i==7?carton.Intersects(fixtures[i]):Blocked(fixtures[i]))return false;
-            foreach(var b in placed)if(Blocked(b))return false;
+            landing=Floor(seat);
+            if(reserved.Contains(seat) || pending==seat)return false;
+            int load=Current.grams,count=0;
+            var dims=Size(Current);
+            for(int i=Count-1;i>=0;i--)
+            {
+                if(seats[i]%lanes!=seat%lanes)continue;
+                if(seats[i]>seat || stops[boxes[i].code]<Stop)return false;
+                if(seats[i]!=seat)continue;
+                if(++count>=3 || boxes[i].limit<load || boxes[i].grams<Current.grams ||
+                    placed[i].size.x<dims.x || placed[i].size.z<dims.z)return false;
+                if(count==1)landing.y=placed[i].max.y;
+                load+=boxes[i].grams;
+            }
+            if(landing.y+dims.y>Mathf.Min(1.36f,height-.38f))return false;
+            var bounds=new Bounds(landing+Vector3.up*dims.y*.5f,dims);
+            foreach(var b in fixtures)if(bounds.Intersects(b))return false;
             return true;
+        }
+
+        List<int> Candidates()
+        {
+            var options=new List<int>();
+            for(int i=0;i<rows*lanes;i++)if(Fits(i,out _))options.Add(i);
+            float Cost(int i)=>i/lanes*10+(seats.Contains(i)?0:3)+Mathf.Abs(moment+Current.grams*Floor(i).x)/(mass+Current.grams);
+            options.Sort((a,b)=>{int c=Cost(a).CompareTo(Cost(b));return c==0?a.CompareTo(b):c;});
+            return options;
+        }
+
+        void Plan(int prefer=-1)
+        {
+            targetValid=false;
+            cursor=0;route.Clear();reason=null;reused=false;candidate=null;manual=false;
+            if(Finished){reason=Count==0?"没有可试装箱":"候选箱全部完成";return;}
+            pose=Home();
+            if(lanes<1 || depth>12.001f || rows==0 || mass+Current.grams>capacity)
+            {reason="车厢或载重受限";return;}
+            var choices=Candidates();
+            if(prefer>=0 && choices.Remove(prefer))choices.Insert(0,prefer);
+            if(choices.Count==0){reason="无合法支撑或空位";return;}
+            foreach(int i in choices)
+            {
+                slot=i;Fits(i,out var dest);target=dest;targetValid=true;
+                if(Dispatch())return;
+                if(prefer>=0 || scenario==2 || gateClosed)break;
+            }
+            route.Clear();pose=Home();reason="路径受阻  请接管";
+        }
+
+        public bool Select(int seat)
+        {
+            if(!AtHome || Finished || seat<0 || seat>=lanes*rows || !Fits(seat,out _))return false;
+            int prior=slot;
+            Plan(seat);
+            if(!Hold)return true;
+            Plan(prior);return false;
+        }
+        public bool Zone(int seat)
+        {
+            if(!AtHome || Finished || seat<0 || seat>=lanes*rows || seats.Contains(seat))return false;
+            if(seat==pending)pending=-1;
+            if(!reserved.Remove(seat))reserved.Add(seat);
+            Plan();return true;
+        }
+        public void ToggleReserve()
+        {
+            if(pending>=0){pending=-1;return;}
+            if(!CanReserve)return;
+            for(int i=0;i<lanes*rows;i++)
+                if(i!=slot && !seats.Contains(i) && Fits(i,out _)){pending=i;return;}
+        }
+
+        // Trial-local manifest corrections never mutate the confirmed pallet order.
+        public bool Revise(Item item,int stop,bool add)
+        {
+            if(item==null || string.IsNullOrWhiteSpace(item.code) ||
+                !System.Text.RegularExpressions.Regex.IsMatch(item.code,@"\A[A-Za-z0-9][A-Za-z0-9_-]{0,19}\z") ||
+                stop<1 || stop>99 ||
+                !item.vacuum || !RailFeed.Accepts(item) || item.limit<0 || item.limit>100000000)return false;
+            int index=boxes.FindIndex(a=>a.code==item.code);
+            if(add ? stops.ContainsKey(item.code) || total>=500 : index<Count+(AtHome?0:1))return false;
+            if(add)boxes.Add(item.Sample(item.training));else boxes[index]=item.Sample(item.training);
+            stops[item.code]=stop;edits++;
+            SortPending();
+            if(AtHome)Plan();
+            return true;
+        }
+
+        public void Step()
+        {
+            if(Finished || Hold)return;
+            if(sealing)
+            {
+                pose=route[++cursor];
+                sealing=cursor<route.Count-1;
+                return;
+            }
+            if(manual)return;
+            pose=route[++cursor];
+            if(cursor<route.Count-1)return;
+            var a=Current;
+            int stack=1;
+            bool fresh=true;
+            foreach(int s in seats){if(s==slot)stack++;if(s%lanes==slot%lanes)fresh=false;}
+            if(fresh)columns++;
+            layers=Mathf.Max(layers,stack);
+            seats.Add(slot);placed.Add(new Bounds(pose.center,Size(a)));
+            moment+=pose.center.x*a.grams;mass+=a.grams;
+            if(reused)reuses++;
+            if(detour)detours++;
+            if(candidate!=null)book.Learn(candidate);
+            if(pending>=0){reserved.Add(pending);pending=-1;}
+            Plan();
         }
     }
 }

@@ -172,6 +172,18 @@ with TemporaryDirectory() as tmp:
             page.click("#refresh")
             expect(page.locator("#key")).to_have_text(current)
             expect(page.locator("#manifest")).to_have_attribute("href", f"/api/v2/plans/{current}/manifest.csv")
+            url = f"http://127.0.0.1:{port}/api/v2/plans/{current}"
+            order = page.request.get(url).json()["order"]
+            item = next(b for b in order["boxes"] if b["grams"] <= 6000)
+            cargo = {k: item[k] for k in ("code", "length", "width", "height", "grams", "limit", "stop")}
+            jobs = page.request.get(url + "/gantry").json()["jobs"]
+            truck = next(j["truck"] for j in jobs if any(b["code"] == item["code"] for b in j["items"]))
+            report = {"truck": truck, "scenario": 0, "items": [dict(cargo, slot=0, bottom=0)]}
+            response = page.request.post(url + "/direct", data=report)
+            assert response.ok, response.text()
+            page.click("#refresh")
+            expect(page.locator("#directRun")).to_contain_text("直装仿真复核")
+            expect(page.locator("#runs")).to_contain_text("0 / 500")
             assert not errors, errors
             browser.close()
     finally:

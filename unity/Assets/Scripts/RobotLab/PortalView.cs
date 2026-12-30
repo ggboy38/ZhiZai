@@ -279,7 +279,8 @@ namespace ZhiZai.Robotics
             finally
             {
                 cam.targetTexture=old;RenderTexture.active=prior;
-                RenderTexture.ReleaseTemporary(target);Object.Destroy(texture);
+                RenderTexture.ReleaseTemporary(target);
+                if(Application.isPlaying)Object.Destroy(texture);else Object.DestroyImmediate(texture);
             }
         }
         public void Frame(int index){mode=index;zoom=1;}
