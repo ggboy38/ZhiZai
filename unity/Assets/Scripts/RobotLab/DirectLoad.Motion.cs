@@ -124,27 +124,27 @@ namespace ZhiZai.Robotics
             }
             return Move(new Vector3(target.x,y,goal)+offset,"进车",true) && Return();
         }
-        bool Dispatch()
+        float TravelHeight=>Mathf.Max(.46f,target.y+.075f);
+
+        bool PlanTransit(float gap,Vector3 grip,float bottom)
         {
-            if(gateClosed)return false;
-            if(book!=null)foreach(var skill in book.items)
-                if(Replay(skill))
-                {
-                    mapped=skill;reused=true;
-                    review=skill.length==Current.FeedLength && skill.width==Current.FeedWidth &&
-                        skill.height==Current.height && skill.grams==Current.grams?"同规格复验通过":"跨规格复验通过";
-                    return true;
-                }
-            float bottom=Mathf.Max(.46f,target.y+.075f);
-            float gap=Current.training==CartonCase.WideTape?.11f:Gap;
-            float shift=Current.training==CartonCase.Weighted?Current.FeedLength*.000054f:0;
             for(int lane=-1;lane<lanes;lane++)
             {
                 float x=lane<0?target.x:Floor(lane).x;
                 if(lane>=0 && (goal<1.4f || Mathf.Abs(x-target.x)<.01f))continue;
-                if(Begin(gap,Vector3.forward*shift) && Through(x,bottom))return true;
+                if(Begin(gap,grip) && Through(x,bottom))return true;
             }
             return false;
+        }
+
+        bool Dispatch()
+        {
+            if(gateClosed)return false;
+            if(book!=null)foreach(var skill in book.items)
+                if(TryReuse(skill))return true;
+            float gap=Current.training==CartonCase.WideTape?.11f:Gap;
+            float shift=Current.training==CartonCase.Weighted?Current.FeedLength*.000054f:0;
+            return PlanTransit(gap,Vector3.forward*shift,TravelHeight);
         }
 
         public readonly List<Bounds> intrusions=new List<Bounds>();

@@ -52,7 +52,11 @@ namespace ZhiZai.Robotics
         }
         void ToggleTrial()
         {
-            if(direct.Awaiting && !direct.Approve()){Feedback(true,"请手动接管并完成示教");return;}
+            if(direct.Awaiting && !direct.Approve())
+            {
+                Feedback(true,direct.Count==0?"请手动接管并完成示教":direct.review??direct.reason??"请手动接管");
+                return;
+            }
             if(direct.Finished && direct.Count>0 && offline==null && submitted==null)
                 StartCoroutine(UploadTrial(direct));
             if(!direct.Finished && !direct.Hold && !direct.manual && !editing && selectedSeat<0)
@@ -261,7 +265,7 @@ namespace ZhiZai.Robotics
                 info=$"实操 {s.Count+1}/3   {s.Current.code}   {s.Current.grams} g\n";
                 if(s.Awaiting)
                 {
-                    var status=s.Count==0?"首箱必须手动搬运":s.review;
+                    var status=s.Count==0?"首箱必须手动搬运":s.review??s.reason;
                     var input=s.reused?(xr?"A 放行   左摇杆重教":"空格放行   T 重教"):(xr?"按左摇杆接管":"T 接管");
                     return info+(trialUntil>Time.unscaledTime?trialNote:status)+"\n"+input+
                         (xr && s.reused?"\n黄 原轨迹   青 复验轨迹":"");

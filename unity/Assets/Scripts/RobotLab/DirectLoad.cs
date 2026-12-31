@@ -17,6 +17,7 @@ namespace ZhiZai.Robotics
         readonly Dictionary<string,int> stops=new Dictionary<string,int>();
         readonly int capacity;
         public readonly float depth,width,height;
+        readonly float doorTop;
         public readonly int truck,scenario,lanes,rows;
         public int total=>stops.Count;
         public int Count=>placed.Count;
@@ -51,6 +52,7 @@ namespace ZhiZai.Robotics
             float door=v.door_width>0?Mathf.Min(width,v.door_width*.001f):width;
             float top=v.door_height>0?Mathf.Min(height,v.door_height*.001f):height;
             if(scenario==2)top=Mathf.Min(top,.57f);
+            doorTop=top;
             for(int i=-1;i<=1;i+=2)
             {
                 fixtures.Add(new Bounds(new Vector3(i*(width/2+.03f),height/2,depth/2),new Vector3(.06f,height,depth)));
@@ -135,10 +137,15 @@ namespace ZhiZai.Robotics
             foreach(int i in choices)
             {
                 slot=i;Fits(i,out var dest);target=dest;targetValid=true;
-                if(Dispatch())return;
+                if(Dispatch())
+                {
+                    LogReuse();
+                    return;
+                }
                 if(prefer>=0 || scenario==2 || gateClosed)break;
             }
             route.Clear();pose=Home();reason="路径受阻  请接管";
+            LogReuse();
         }
 
         public bool Select(int seat)

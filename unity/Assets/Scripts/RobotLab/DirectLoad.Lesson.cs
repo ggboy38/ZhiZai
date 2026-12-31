@@ -58,6 +58,12 @@ namespace ZhiZai.Robotics
             return false;
         }
 
+        void LogReuse()
+        {
+            if(lesson!=null && Count>0)
+                Debug.Log($"VR_REUSE box={Current.code} result={review??reason} mode={(reused?"reuse":"manual")}");
+        }
+
         void RecordLesson()
         {
             var skill=candidate??mapped;

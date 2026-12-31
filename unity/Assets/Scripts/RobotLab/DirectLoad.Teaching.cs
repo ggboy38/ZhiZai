@@ -116,28 +116,70 @@ namespace ZhiZai.Robotics
             return true;
         }
 
-        bool Replay(DirectSkill s)
+        bool Compatible(DirectSkill s,out float lift)
         {
-            review="箱规或重量超限";
+            lift=0;
             if(s==null || (s.source!="vr" && s.source!="desktop") || s.path==null ||
                 s.path.Length<2 || s.path.Length>6000 || s.grams<=0 || s.grams>6000 ||
-                Math.Abs((long)s.grams-Current.grams)>750 || s.length<160 || s.width<160 || s.height<80 ||
+                System.Math.Abs((long)s.grams-Current.grams)>750 || s.length<160 || s.width<160 || s.height<80 ||
                 Mathf.Abs(s.length-Current.FeedLength)>100 || Mathf.Abs(s.width-Current.FeedWidth)>100 ||
-                Mathf.Abs(s.height-Current.height)>160)return false;
-            review="吸盘接触不合格";
-            if(!Begin(s.gap,new Vector3(s.u*Current.FeedWidth,0,s.v*Current.FeedLength)*.001f))return false;
-            review="持箱路径受阻";
-            float high=0;
+                Mathf.Abs(s.height-Current.height)>160 || !(s.gap>=.064f && s.gap<=.116f) ||
+                !(s.bottom>=0 && s.bottom<=1.36f))return false;
             foreach(var p in s.path)
             {
                 if(!(Mathf.Abs(p.x)<=6 && Mathf.Abs(p.z)<=6 && p.y>=-.0002f && p.y<=1.5f))return false;
+                lift=Mathf.Max(lift,p.y);
+            }
+            return true;
+        }
+
+        bool Replay(DirectSkill s,Vector3 grip)
+        {
+            if(!Begin(s.gap,grip))return false;
+            foreach(var p in s.path)
+            {
                 var tip=new Vector3(X+p.x*(target.x-X),p.y+Current.height*.001f+(target.y-s.bottom)*Mathf.Clamp01(p.z),Feed+p.z*(goal-Feed))+offset;
                 if(Vector3.Distance(tip,route[route.Count-1].tip)>.26f || !Move(tip,"复用示教",true))return false;
-                high=Mathf.Max(high,p.y);
             }
-            review="下放或退出受阻";
-            if(Vector3.Distance(route[route.Count-1].tip,Drop)>.1f || !Return())return false;
-            clearance=high;detour=false;return true;
+            return Vector3.Distance(route[route.Count-1].tip,Drop)<=.1f && Return();
+        }
+
+        bool Adapt(DirectSkill s,Vector3 grip,float lift)
+        {
+            // Keep the relative pick point. Only change cup spacing within the current seal envelope.
+            float bias=Mathf.Abs(grip.x);
+            float tape=Current.training==CartonCase.WideTape?.052f:.038f;
+            float min=Mathf.Max(.064f,2*(tape+bias)+.0001f);
+            float max=Mathf.Min(.116f,Current.FeedWidth*.001f-2*(.025f+bias)-.0001f);
+            float gap=s.gap;
+            if(!RailFeed.Seals(Current,grip.z,grip.x,gap) && min<=max)gap=Mathf.Clamp(s.gap,min,max);
+            review="吸盘接触不合格";
+            if(!RailFeed.Seals(Current,grip.z,grip.x,gap))return false;
+
+            // The new route clears the current support and respects the door headroom.
+            // Through still checks every carried step, release and withdrawal.
+            review="避障受阻  请接管";
+            float minimum=TravelHeight;
+            float preferred=Mathf.Min(Mathf.Max(lift,minimum),doorTop-Current.height*.001f-.115f);
+            if(preferred>minimum+.005f && PlanTransit(gap,grip,preferred))return true;
+            return PlanTransit(gap,grip,minimum);
+        }
+
+        bool TryReuse(DirectSkill s)
+        {
+            review="箱规或重量超限";
+            if(!Compatible(s,out float lift))return false;
+            var grip=new Vector3(s.u*Current.FeedWidth,0,s.v*Current.FeedLength)*.001f;
+            if(Replay(s,grip))
+            {
+                detour=false;clearance=lift;
+                review=s.length==Current.FeedLength && s.width==Current.FeedWidth &&
+                    s.height==Current.height && s.grams==Current.grams?"同规格复验通过":"跨规格复验通过";
+            }
+            else if(Adapt(s,grip,lift))review="抓取复用  路径重算";
+            else return false;
+            mapped=s;reused=true;
+            return true;
         }
     }
 }

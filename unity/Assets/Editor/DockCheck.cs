@@ -138,6 +138,15 @@ public static class DockCheck
         Require(!new DirectLoad(changed,1,0,book).reused,"reject weight");
         carton.grams=5500;
         Require(!new DirectLoad(changed,1,2,book).reused,"reject blocked");
+        carton.training=CartonCase.WideTape;
+        var tape=new DirectLoad(changed,1,0,book);
+        Require(tape.reused && tape.review=="抓取复用  路径重算" && tape.spacing>.104f &&
+            RailFeed.Seals(carton,tape.offset.z,tape.offset.x,tape.spacing),"recheck wider tape");
+        Finish(tape);
+        carton.training=CartonCase.Weighted;
+        Require(!new DirectLoad(changed,1,0,book).reused,"reject incompatible pick point");
+        carton.training=CartonCase.Normal;
+        Debug.Log("DIRECT_CUP_ADAPTED_OK wider tape / incompatible pickup rejected");
         Debug.Log("DIRECT_TEACH_OK simulated 490x380x190 to 550x320x340 rejected overweight delta and blocked door");
         var fleet=new DirectLoad(JsonUtility.FromJson<PortalOrder>(Resources.Load<TextAsset>("Dock180").text),1,3);
         Finish(fleet);
@@ -153,7 +162,7 @@ public static class DockCheck
         Debug.Log("DIRECT_FULL_OK 4 x 15 x 3 = 180, zero and cumulative support");
     }
 
-    static void LessonCheck(PortalOrder order)
+    static void LessonCheck(PortalOrder order,bool wideTurn=false)
     {
         var s=DirectLoad.Practice(order);
         Require(s.boxes.Count==3 && s.Current.code=="K07-0029" && !s.Approve(),"no automatic first box");
@@ -174,7 +183,14 @@ public static class DockCheck
         Require(!s.Guide(new Pose(s.pose.tip+Vector3.right*.1f,Quaternion.identity),.096f)
             && s.pose.tip==held.tip,"reject sliding on table");
         Move(s.Pick+Vector3.up*.16f);
-        Move(new Vector3(s.target.x,s.pose.tip.y,DirectLoad.Feed));
+        if(wideTurn)
+        {
+            // A valid first-box detour. Scaling the sideways excursion to box 3 would exceed the bay.
+            Move(new Vector3(.45f,s.pose.tip.y,DirectLoad.Feed));
+            Move(new Vector3(.45f,s.pose.tip.y,1.2f));
+            Move(new Vector3(s.target.x,s.pose.tip.y,1.2f));
+        }
+        else Move(new Vector3(s.target.x,s.pose.tip.y,DirectLoad.Feed));
         Move(new Vector3(s.target.x,s.pose.tip.y,s.goal));
         Move(s.Drop+Vector3.up*.04f);
         Require(s.Confirm("desktop") && s.lesson.results.Count==0,"wait for withdrawal");
@@ -184,14 +200,17 @@ public static class DockCheck
         for(int k=1;k<3;k++)
         {
             s.Step();
-            Require(s.Count==k && s.AtHome && s.reused && s.Awaiting && s.Approve(),"approve box "+k+" "+s.review);
+            Require(s.Count==k && s.AtHome && s.reused && s.Awaiting,"await box "+k+" "+s.review);
+            if(wideTurn && k==2)Require(s.review=="抓取复用  路径重算","third box must replan "+s.review);
+            Require(s.Approve(),"approve box "+k+" "+s.review);
             for(int i=0;i<5000 && s.Count==k;i++)s.Step();
         }
         Require(s.Finished && s.reuses==2 && s.lesson.results.Count==3 && s.lesson.results[2].grams==5500 &&
             s.lesson.results[2].teacher=="K07-0029" && order.jobs[0].items.Length>3,"same-round transfer");
         var fresh=DirectLoad.Practice(order);
         Require(!fresh.reused && !fresh.Approve() && fresh.lesson.results.Count==0,"no previous lesson");
-        Debug.Log("DIRECT_LESSON_OK simulated manual / same size / changed size / independent approvals");
+        Debug.Log(wideTurn?"DIRECT_LESSON_ADAPTED_OK taught detour / cross-size grip reuse / path replanned":
+            "DIRECT_LESSON_OK simulated manual / same size / changed size / independent approvals");
     }
 
     public static void Run()
@@ -212,6 +231,7 @@ public static class DockCheck
                     EventCheck(order);
                     DirectTeaching(order);
                     LessonCheck(order);
+                    LessonCheck(order,true);
                     var trial=view.OpenBay(1,0);
                     for(int k=0;k<500 && !trial.pose.held;k++)trial.Step();
                     Require(trial.pose.held,"no pickup");
