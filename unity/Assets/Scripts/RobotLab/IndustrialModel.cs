@@ -16,16 +16,16 @@ namespace ZhiZai.Robotics
 
         public static void Load()
         {
-            if (finish && mesh.Count>=10) return;
+            if (finish && mesh.Count>=13) return;
             var source = Resources.Load<TextAsset>("Industrial");
             var shader = Resources.Load<Shader>("CellFinish");
             if (!source || !shader || (!shader.isSupported && SystemInfo.graphicsDeviceType!=GraphicsDeviceType.Null))
                 throw new InvalidOperationException("Industrial model or surface shader unavailable.");
-            Read(source,10);
-            foreach(var key in new[]{"Room","Cell","Barrier","Carton","J1","J2","J3","J4","J5","J6"})
+            Read(source,13);
+            foreach(var key in new[]{"Pack","Lid","Plate","Room","Cell","Barrier","Carton","J1","J2","J3","J4","J5","J6"})
                 if(!mesh.ContainsKey(key))throw new InvalidDataException("Missing mesh "+key);
             finish=new Material(shader);
-            Debug.Log("INDUSTRIAL_READY: 10 component meshes");
+            Debug.Log("INDUSTRIAL_READY: 13 component meshes");
         }
         static void Read(TextAsset source,int count)
         {
@@ -66,22 +66,6 @@ namespace ZhiZai.Robotics
                 if(stream.Position!=stream.Length) throw new InvalidDataException("Trailing mesh data");
             }
         }
-        public static void Depot(Transform root)
-        {
-            Load();
-            if(!mesh.ContainsKey("Bays"))Read(Resources.Load<TextAsset>("Depot"),3);
-            foreach(string part in new[]{"Hall","Racks","Bays"})
-                Bind(part,root).GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
-        }
-
-        public static void Workshop(Transform parent,Vector3 dimensions)
-        {
-            Load();
-            if(!mesh.ContainsKey("Workshop"))Read(Resources.Load<TextAsset>("VrDock"),2);
-            Bind("Workshop",parent).GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
-            Bind("Liner",parent).localScale=dimensions;
-        }
-
         public static Transform Bind(string key, Transform parent)
         {
             Load();

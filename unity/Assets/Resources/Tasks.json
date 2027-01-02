@@ -1,0 +1,8 @@
+{
+  "tasks": [
+    {"id":"pick","kind":"pick","model":"Carton","version":"studio-1","x":-0.35,"z":0.4,"yaw":0,"mass":1.2,"size":[0.16,0.12,0.20],"barrier":false},
+    {"id":"orient","kind":"orient","model":"Pack","version":"studio-1","x":-0.33,"z":0.41,"yaw":30,"mass":0.5,"size":[0.14,0.078,0.18],"barrier":false},
+    {"id":"avoid","kind":"avoid","model":"Lid","version":"studio-1","x":-0.36,"z":0.43,"yaw":0,"mass":0.4,"size":[0.16,0.065,0.14],"barrier":true},
+    {"id":"correct","kind":"correct","model":"Plate","version":"studio-1","x":-0.34,"z":0.39,"yaw":0,"mass":0.25,"size":[0.18,0.012,0.14],"barrier":false}
+  ]
+}

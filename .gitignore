@@ -19,3 +19,5 @@ local-data/
 *.csproj
 *.sln
 unity/dist/
+
+.studio-env/

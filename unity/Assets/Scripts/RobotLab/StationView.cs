@@ -41,6 +41,7 @@ namespace ZhiZai.Robotics
         TextMesh Text(Transform parent,Vector3 p,string value,float h,bool centered=false)
         {
             var t=new GameObject("Legend",typeof(TextMesh)).GetComponent<TextMesh>();
+            t.gameObject.layer=5;
             t.transform.SetParent(parent,false);t.transform.localPosition=p;
             t.font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             if(!legend) legend=new Material(Resources.Load<Shader>("CellLegend"));
@@ -54,6 +55,7 @@ namespace ZhiZai.Robotics
         LineRenderer Line(float width,Color color)
         {
             var l=new GameObject("Guide",typeof(LineRenderer)).GetComponent<LineRenderer>();
+            l.gameObject.layer=5;
             l.transform.SetParent(root,false);l.sharedMaterial=Resources.Load<Material>("Pointer");
             l.startWidth=l.endWidth=width;l.startColor=l.endColor=color;
             l.positionCount=0;return l;
@@ -89,19 +91,18 @@ namespace ZhiZai.Robotics
                 var b=c.items[i];
                 var box=parcels[i]=new GameObject(b.code).transform;
                 box.SetParent(root,false);
-                var shell=IndustrialModel.Bind("Carton",box);
-                shell.localScale=new Vector3(b.size.x/.16f,b.size.y/.12f,b.size.z/.2f);
-                Text(shell,new Vector3(.033f,-.043f,-.101f),b.code,.012f,true).color=new Color(.13f,.08f,.06f);
-                if(b.layer>1) continue;
+                IndustrialModel.Bind(b.code,box);
+                var target=new GameObject("Target").transform;
+                target.SetParent(root,false);
+                target.localPosition=new Vector3(b.goal.x,0,b.goal.z);
+                target.localRotation=b.angle;
                 foreach(int k in new[]{-1,1})
                 {
-                    float x=b.goal.x,z=b.goal.z;
-                    Part(root,"Slot",new Vector3(x+k*b.size.x*.5f,.001f,z),new Vector3(.005f,.002f,b.size.z),Mint);
-                    Part(root,"Slot",new Vector3(x,.001f,z+k*b.size.z*.5f),new Vector3(b.size.x,.002f,.005f),Mint);
+                    Part(target,"Slot",new Vector3(k*b.size.x*.5f,.001f,0),new Vector3(.005f,.002f,b.size.z),Mint);
+                    Part(target,"Slot",new Vector3(0,.001f,k*b.size.z*.5f),new Vector3(b.size.x,.002f,.005f),Mint);
+                    Part(target,"Arrow",new Vector3(k*.009f,.002f,b.size.z/2+.028f),
+                        new Vector3(.005f,.002f,.03f),"FFAA11").localRotation=Quaternion.Euler(0,-k*40,0);
                 }
-                Text(root,new Vector3(b.goal.x,.003f,b.goal.z-b.size.z*.5f-.04f),
-                    c.stacked ? (b.column==0 ? "BAY A" : "BAY B") : b.code,.018f,true)
-                    .transform.rotation=Quaternion.Euler(90,0,0);
             }
             for(int i=0;i<6;i++)
             {
@@ -109,22 +110,17 @@ namespace ZhiZai.Robotics
                 pivot.localPosition=i==0 ? Vector3.zero : Arm.Link[i-1];
             }
             cursor=Part(root,"TCP goal",Vector3.zero,Vector3.one*.014f,Mint,PrimitiveType.Sphere);
+            cursor.gameObject.layer=5;
             for(int i=0;i<board.Length;i++)
             {
                 board[i]=Text(root,new Vector3(.199f,.693f-i*.042f,.76f),"",.025f);
                 if(i==1 || i==2) board[i].color=new Color(.36f,1,.91f);
             }
-            string[] keys={"AUTO","TAKE","TEACH","STOP","PLAY","RESET","PAUSE","SCENE","SYNC","BACK"};
-            if(c.layout=="guard")keys=new[]{"AUTO","TAKE","TEACH","STOP","PLAY","RESET","PAUSE","SCENE","SYNC","BACK","SMART","LEARN"};
+            string[] keys={"PRACTICE","RECORD","PAUSE","STOP","PLAY","TASK","FETCH","SYNC","RESET","FAIL"};
             for(int i=0;i<keys.Length;i++)
             {
                 string key=keys[i];
                 var p=new Vector3((i%5-2)*.245f,-.061f-.086f*(i/5),-.236f);
-                if(i>=10)
-                {
-                    p=new Vector3((i==10?-.77f:.77f),-.055f,-.236f);
-                    Part(root,"Skill switch",p+Vector3.forward*.012f,new Vector3(.225f,.07f,.018f),"15556A");
-                }
                 var button=new GameObject(key,typeof(BoxCollider),typeof(WorldButton));
                 button.transform.SetParent(root,false);
                 button.transform.localPosition=p;
@@ -137,8 +133,8 @@ namespace ZhiZai.Robotics
         public void Draw(Phase phase,string mode,string task,string offset,string status,string info)
         {
             station.SetFloat("_Lamp",phase==Phase.Failed ? .495f :
-                phase==Phase.Assist || phase==Phase.Paused ? .439f : .383f);
-            board[3].color=phase==Phase.Assist ? new Color(1,.68f,.2f) : Color.white;
+                phase==Phase.Paused ? .439f : .383f);
+            board[3].color=phase==Phase.Paused ? new Color(1,.68f,.2f) : Color.white;
             for(int i=0;i<6;i++) pivots[i].localRotation=Arm.Turn(i,cell.joints[i]);
             for(int i=0;i<parcels.Length;i++)
             {
@@ -166,6 +162,16 @@ namespace ZhiZai.Robotics
             }
         }
 
+        public void Show(State state)
+        {
+            for(int i=0;i<6;i++)pivots[i].localRotation=Arm.Turn(i,state.q[i]);
+            var pose=State.PoseOf(state.cargo);
+            parcels[0].SetLocalPositionAndRotation(pose.position,pose.rotation);
+            cursor.gameObject.SetActive(false);trace.enabled=false;
+            station.SetVector("_Box0",new Vector4(pose.position.x,pose.position.z,
+                cell.current.size.x*.5f,cell.current.size.z*.5f));
+            station.SetFloat("_Contact0",Mathf.Clamp01(1-(pose.position.y-cell.current.size.y*.5f)*9));
+        }
         void SetLine(int index,string value)
         {
             var label=board[index];

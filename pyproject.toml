@@ -1,7 +1,7 @@
 [project]
 name = "zhizai"
-version = "1.0.0"
-description = "Multi-stop loading and unloading rehearsal"
+version = "2.0.0"
+description = "VR robot teaching studio"
 requires-python = ">=3.12,<3.13"
 dependencies = ["fastapi>=0.115,<1","uvicorn>=0.32,<1"]
 

@@ -1,32 +1,19 @@
-<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>智载空间 · 配载工作台</title><link rel="stylesheet" href="style.css"><script type="module" src="desk.js"></script></head>
-<body>
-<header><div class="brand"><span class="cube">◈</span> 智载空间</div><span class="section">配载工作台</span><a class="version" href="bulk.html">批量三维配载</a><a style="color:#cde6e4" href="robot.html">机器人作业 ↗</a></header>
-<main>
-<div class="top"><div><small>发车前复核</small><h1 id="name">三站配送试卸</h1></div>
-<div class="tools"><button id="open">导入与编辑</button><button class="primary" id="save" disabled>确认并下载清单 ↓</button></div></div>
-<div id="message" role="status"></div>
-<div class="workspace">
-<section class="viewer">
-<div class="bar"><strong>车厢预演</strong><div class="tools"><button id="view">俯视</button><button id="reset">重置视角</button></div></div>
-<div class="scene"><canvas aria-label="三维车厢，拖动旋转，滚轮缩放"></canvas><div id="legend"></div><span class="tip">拖动旋转 · 滚轮缩放</span></div>
-<div class="foot"><span id="dimensions"></span><span id="mass"></span></div>
-<div class="play"><div class="bar"><strong>逐站试卸</strong><select id="station" aria-label="跳至门店"></select></div>
-<div id="action"></div>
-<div class="tools"><button id="back">上一步</button><input id="step" aria-label="回放进度" type="range" min="0" value="0"><button id="forward">下一步</button></div></div>
-</section>
-<aside><h2>方案对比</h2><p id="method"></p><div id="options"></div>
-<div class="details"><h2>装车顺序</h2><small>从车厢前壁到尾门</small><div id="lanes"></div><p id="risk"></p></div>
-</aside></div>
-<footer>单层独立通道 · 按原位放回 · 偏移量相对车厢中点。发车前另行核验轴荷与货物固定。</footer>
-</main>
-<dialog id="editor"><form id="form"><div class="bar"><h2>订单与车厢</h2><button type="button" id="cancel">关闭</button></div>
-<div class="tools samples"><button type="button" id="sample">六箱算例</button><button type="button" id="multi">双通道样例</button><a href="route.csv" download>下载 CSV 模板</a></div>
-<div id="fields"></div>
-<label for="data">货箱明细（每条通道按从里到外排列）</label>
-<textarea id="data" spellcheck="false" rows="10"></textarea>
-<input aria-label="选择本地 CSV" id="file" type="file" accept=".csv">
-<p>UTF-8 CSV，限 60 箱。使用正整数，箱号以字母或数字开头，可含短横线和下划线。各通道等宽，导入文件后请核对上方车厢参数。</p>
-<div id="error" role="alert"></div><button class="primary" id="submit">检查订单并预演</button></form></dialog>
-</body></html>
+<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>智载 · 示教数据工作站</title><link rel="stylesheet" href="style.css">
+<header><div><b class="logo">Z</b> 智载 <span> / </span> 示教数据工作站</div><div><button id="render">生成画面</button> <button id="exports">批量导出</button> <button id="refresh">刷新</button> <button class="accent" id="create">发布任务</button></div></header>
+<main><div class="title"><div><small>TEACHING STUDIO　/　01</small><h1>示教质检</h1></div><div id="summary"></div></div>
+<div id="progress" role="status"></div><div id="message" role="status"></div>
+<section><aside><h2>采集记录 <span id="total"></span></h2>
+<div class="filters"><select id="kind" aria-label="任务"><option value="">全部任务</option></select><select id="source" aria-label="来源"><option value="">全部来源</option><option value="pico">PICO</option><option value="desktop">桌面</option><option value="script">脚本</option></select><select id="outcome" aria-label="结果"><option value="">全部结果</option></select><input id="actor" placeholder="操作者编号"></div>
+<div id="list"></div><footer><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></footer></aside>
+<article><h2 id="heading">选择一条示教</h2><p id="info"></p>
+<div id="panel" hidden><div id="screens"><figure><video id="overview" muted playsinline></video><figcaption>工位全景</figcaption></figure><figure><video id="wrist" muted playsinline></video><figcaption>腕部视角</figcaption></figure></div>
+<div class="bar"><button id="back" aria-label="上一步">−1</button><button id="play" class="accent">播放</button><button id="forward" aria-label="下一步">+1</button><input type="range" id="seek" min="0" value="0" aria-label="仿真步"><select id="speed" aria-label="播放速度"><option value="1">1×</option><option value=".5">0.5×</option><option value=".25">0.25×</option></select><output id="clock"></output></div>
+<div id="state"></div><canvas id="plot" width="900" height="116"></canvas>
+<details id="geometry"><summary>三维姿态复查 · 动作前</summary><canvas id="pose" width="800" height="350"></canvas><label>绕工位旋转<input id="orbit" type="range" min="-180" max="180" value="-18"></label></details><h3>抓取、释放与异常</h3><div id="events"></div></div>
+<div id="reviewBox" hidden><h3>质检结论</h3><div id="verdict"></div>
+<details id="revisions" hidden><summary>查看审核历史</summary><div id="decisions"></div></details>
+<form id="review"><input name="reviewer" required placeholder="审核人" maxlength="48"><select name="decision"><option value="return">退回</option><option value="isolate">隔离</option><option value="pass">通过</option></select><input type="number" name="start" placeholder="起始步" min="0" value="0" required><input type="number" name="end" placeholder="结束步（不含）" min="0" required><input required name="reason" maxlength="256" placeholder="审核依据"><button class="accent">提交质检</button></form><a id="download">下载原始轨迹 JSON</a></div></article></section></main>
+<dialog id="dialog"><h2>发布采集任务</h2><p>头显使用 FETCH 领取最新任务</p><form id="task"><label>工作站任务<select name="kind" id="taskKind"></select></label><label>来料 X（米）<input type="number" name="x" min="-.4" max="-.28" step=".001" value="-.34" required></label><label>来料 Z（米）<input type="number" name="z" min=".36" max=".45" step=".001" value=".4" required></label><label>目标角度（度）<input id="yaw" type="number" name="yaw" min="-40" max="40" step="1" value="0" required></label><div><button type="button" id="cancel">取消</button> <button class="accent">确认发布</button></div></form></dialog>
+<dialog id="exportBox"><h2>导出双格式数据包</h2><p>原始记录与 LeRobot 数据集通过读回校验后可下载。</p><label>数据范围<select id="category"><option value="accepted">合格人工示教</option><option value="success">直接成功</option><option value="corrected">纠正后成功</option><option value="failed">已审失败案例</option><option value="fixtures">脚本验证（不计入人工）</option></select></label><button id="cancelExport">取消</button> <button id="beginExport" class="accent">生成并校验</button></dialog>
+<script src="pose.js"></script><script src="studio.js"></script></html>

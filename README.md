@@ -1,127 +1,53 @@
-# 智载空间 v1.0.0
+# 智载 · VR 机械臂示教工作站 v2 试点
 
-[产品需求、安装、架构与算法](docs/release-1.0.md) · [测试结果与真机验收表](docs/acceptance-1.0.md) · [答辩讲稿与问答](docs/defense-1.0.md)
+单工位仿真采集、质检与交付。机械臂使用六轴正逆解、限位、关节插值、碰撞检查和刚性抓取。不会连接实体机器人。旧装箱项目保存在 Git 标签 `legacy-loading-67e7e16`。
 
-Windows 交付包双击 **VRPractice.cmd**，按 T 手动接管首箱，回车吸合与落箱。后两箱分别按空格放行或 T 重教。PICO 在离线腕部菜单选「三箱实操」，按下左摇杆接管，右侧握控制工具，右扳机吸合与落箱。持箱时松握可悬停换手位。练习记录与正式装车回执分开。
+## 直接体验
 
-500 箱联调用 **Dock500.cmd**，180 箱逐箱直装用 **Direct180.cmd**。本版用于课程仿真和虚拟调试，已完成桌面联调及 APK 构建检查，PICO 真人佩戴、发热与现场设备联动尚未验证。
+1. 在新版目录双击 `start.cmd`，打开 [本机工作台](http://127.0.0.1:8765/)。首次安装需要 Python 3.12 和 uv。默认数据库为 `local-data/studio/studio.sqlite`，不读旧订单。浏览器只访问本机。
+2. 在「采集记录」选失败纠正。点 3.00 秒的吸取事件，看第 90 步倾斜拒抓，再看第 100 步成功。两路视频展示动作前状态，文字显示动作后结果。拖动进度条，展开三维姿态复查，旋转查看工件和挡板。这里是脚本样例。
+3. 在「发布任务」选择取放、定向、绕障或纠错。定向任务设 5° 至 40° 或相同范围的负角度。其他任务用 0°。每次发布生成新快照。首版工件按任务固定，支持改变来料 X 和 Z。
+4. 启动 `unity/dist/Windows/ZhiZai.exe` 或安装 PICO 版。使用 FETCH 获取最新任务。TASK 在四类内置样例间切换。PRACTICE 允许近距离自动微调，RECORD 开启正式手动采集。
+5. 完成后自动保存。断网显示 LOCAL，恢复连接后选 SYNC 重传。PLAY 只读查看最近一条，RESET 回到起点。STOP 中止或 FAIL 标失败均需在三秒内再次按同一按钮确认。
+6. 回到 Web 刷新，点击「生成画面」，完成后逐条审核。缺失追踪、未生成画面及中止记录不能直接通过。区间以 0 为起点、结束步不含在内，整条通过才可进入正式导出。展开审核历史可按区间跳回原画面。界面统计审核通过数量，最终交付数以双格式校验结果为准。
+7. 「批量导出」选择人工成功、纠正、失败或脚本验证。后台任务通过官方加载和逐步数值校验后提供 ZIP。脚本、桌面、练习和回放不计入人工数量。
 
-## v0.20.0 直装与配载操作
+## PICO Neo 3
 
-[车厢直装、异常接管、VR 示教与复用手册](docs/mobile-020.md)
+使用可调试的头显、USB 数据线及 adb。新版包名 `com.zhizai.studio`。保留旧版装箱应用。下列指令在新版根目录运行，按实际文件位置指定 APK。
 
-双击 **Direct180.cmd** 打开三规格、三站的满位订单。空格启停，V 切换全车视角。移动底座上的六轴机械臂从车门外逐箱抓取，向车内放置，按 4 列、15 排、3 层检查 180 个位置。双击 **DirectLoad.cmd** 进入 32 箱训练单，T 手动接管，C 选位，O 模拟占位，G 模拟门区封闭，F 复验宽封带。PICO 从 R6 TEACH 腕部菜单进入「车厢直装试验」，暂停后按 B 切换布局，按下左摇杆接管。
-
-![Unity 满位订单执行过程](docs/mobile-020-wide.png)
-
-联机直装读取当前车未开工托盘的适配箱，并将落位数据交给后端独立复核。Web 分别显示直装仿真和整托验收。原 500 箱混装主线保留，超出六轴 6 kg 模拟负载的货物由原工位处理。当前版本用于仿真与教学，未连接物理机器人。
-
-[旧版单列试装及换位验证记录](docs/direct-014.md)
-
-## PICO 手动配载
-
-进入 **R6 TEACH**，保持作业暂停。按住左扳机打开腕部菜单，用左摇杆选「配载沙盘」，扣右扳机确认，然后松开左扳机。
-
-在发车状态，用右手柄的蓝色射线指向 **T001**。射线变绿后按住右侧握，横移到同排 **T002** 的位置。随手柄移动，沙盘上的红色重心标杆和横偏会更新。目标亮起后松开右侧握，预览交换。也可以按下右摇杆推荐。按 A 确认，B 撤销。移出目标区域后松手会回到原位。空手时双手侧握可以旋转和缩放沙盘。
-
-训练单交换 T001 与 T002 后，发车横偏从 209.0 mm 变为 98.2 mm，全程最大横偏从 349.6 mm 变为 147.4 mm。按 A 查看下一站卸货后的重心，按 X 返回作业。确认后，后续托盘按新位置入车。联机时会保存新版本并同步 Web，离线时在本次会话中生效。Windows 按 M 进入、H 推荐、回车应用、退格撤销。
-
-## 订单工位 v0.12.0
-
-[订单工位、可达性与跨规格复用](docs/order-lab-012.md)
-
-双击 Lab500.cmd 或 PicoLab500.cmd 启动狭窄侧通道订单。Windows 按 L，PICO 从左手腕部菜单选 ROBOT LAB，复核当前订单的下一只六轴供料箱。离线主工作台的 ROBOT LAB 可切换四种布局，旧双箱基准保留在 BENCH TEST。
-
-[手动搬运示教、恢复和真机验收](docs/carry-011.md)
-
-PICO 的 R6 TEACH 按 B 预约全程搬运，右扳机试抓。吸合后按住右侧握抬起、前送、下放。松开侧握保持位置，到位后再扣一次右扳机放箱。A 直接运行自动任务。
-
-[物流中心、配载复核与接管演练操作手册](docs/depot-010.md)
-
-先用 R6Practice.cmd 练习双吸盘试抓与持箱越障，再用 Fleet500.cmd 复核整单。Windows 用 M 进入配载沙盘，I 进入车厢。PICO 内按住左扳机打开腕部菜单。特殊箱与挡板只在离线作业中启用。
-
-## PICO 联机与新箱型复核
-
-连接一台已授权 USB 调试的 PICO Neo 3，安装同版开发包。电脑双击 **Pico500.cmd**，保持窗口开启。若头显已在应用内，按 **Y** 返回工作台，选 **WEB DOCK**。按 **A** 运行。先按一下右摇杆打开**新箱复核** 再开始，可让没有匹配模板的地轨箱自动进入示教。Web 进度按托更新。复用前重新验证箱规、负载、双盘密封和搬运路径。
-
-[启动、复核和断点验收](docs/rail-dock.md) · [PICO 联机验收记录](docs/pico-091.md)
-
-## 地轨六轴供料、双吸盘示教与整车装载
-
-[安装与操作、验收数据和边界](docs/rail-dock.md) · [首车 133 箱](docs/rail-truck.png)
-
-Windows 发布包解压后双击 **R6Practice.cmd** 离线试教，**Fleet500.cmd** 离线观察整车，**Dock500.cmd** 启动本地 Web 和 Unity 联调。PICO 无连接文件时进入训练工位，松开按键后按 B 预约示教，等 TRIGGER TO TEST 后单扣右扳机。握把用于微调。按 A 运行、暂停或在恢复跟踪后继续。现有配载、Robot Lab 和龙门入口继续保留。
-
-装载顺序仍由 Web 制定。地轨臂把符合模拟负载和尺寸的纸箱送到交接台，龙门码垛，移载机构将整托送入两列纵深托位。门洞预留量在排箱前计算。PICO 已实测单箱示教和连续供料，开发包自动模式完成 500 箱联机仿真。整单佩戴操作与实物负载待验证。
-
-![Unity 地轨臂带箱越过交接挡板](docs/rail-feed.png)
-
-[开发交接与未验证项](AGENTS.md) · [PICO 真机验收记录](docs/pico-真机验收记录.md) · [装车清单与导入规则](docs/清单字段说明.md)
-
-## 500 箱龙门码垛与整托入车
-
-Windows 发布包双击 **Gantry500.cmd**。以 32 种尺寸、7 站合成订单完成 55 托、4 车仿真。Web 可查看单箱绕行路径和各站余载。Unity 逐步驱动龙门和托盘移载机构，按 C 切换视角，P 暂停或继续。四轴龙门用于大件，六轴关节臂保留小件接管和示教。两种工位独立。
-
-[运行、前置条件与验收](docs/gantry.md) · [工位相机](docs/gantry.png) · [Web 路径检查](docs/gantry-web.png)
-
-![第一车前六托装入后的相机画面](docs/gantry-truck.png)
-
-## 批量配载与机器人连续码垛
-
-Windows 发布包双击 **Demo100.cmd** 或 **Demo500.cmd**。浏览器查看整单，Unity 连续执行小件托盘，验收成功后换托，已完成托盘支持跳过。**Bulk.cmd** 可导入 CSV、复开订单，或选择“500 箱异规混装”查看 32 种尺寸、7 站的整单配载对比。源码运行需先构建 Windows 客户端，纯 Web 可直接运行。
-
-[批量入门、输入模板、接口、实测及限制](docs/bulk.md) · [Web 批量工作台](http://127.0.0.1:8765/bulk.html)
-
-![同一模拟订单按底面积优先装入 4 车，重件优先需要 5 车](docs/bulk.png)
-
-通用托盘默认由人工交接。选择龙门并满足尺寸、吸取许可等工位约束后才可模拟入车。补料、换托和换车由模拟器完成。现场设备和 PICO 真机尚未验证。
-
-## 单工位调试与回放
-
-使用 `ZhiZai.exe -robot -stack` 直接进入多箱码垛。按 **AUTO** 执行六箱两列三层，等待吸盘退出再确认 **Success 6/6**。**PLAY** 重新执行记录，**SYNC** 上传完整轨迹。桌面离线双箱场景可按 **BATCH** 进入，头显离线样例可用 **SCENE** 从 WEST 切换到 STACK。
-
-![Windows 六箱三层装载完成并回传记录](docs/stack-cell.png)
-
-[多箱工位约束、算法与实测](docs/batch-cell.md) · [Web 工位](http://127.0.0.1:8765/robot.html)
-
-Windows 默认仍进入配载工作台。点 **ROBOT LAB** 进入双箱单元，或用 `ZhiZai.exe -robot` 直接打开。点 **AUTO** 执行标准任务。点 **RESET → SCENE → AUTO** 在挡板前验证停机，**TAKE** 后可用六自由度手柄或键盘接管。**TEACH** 从初始位录制，放稳全部货箱后自动保存，**PLAY** 复验，**SYNC** 上传。
-
-启动本地服务后使用机器人作业页创建任务和下载轨迹。双箱工位接受 1–2 箱，多层工位接受 3–6 个限定尺寸小件。原六箱货车和八箱大件继续用车辆工作台回放。Windows 已做脚本验证，PICO 开发包待真机测试。v0.5 学习实验独立于默认控制器。
-
-[演示与验证步骤](docs/robotics-demo.md) · [架构、记录协议和实验边界](docs/robotics-extension.md)
-
-![Unity Windows 实机截图，第一箱被挡板阻挡，机械臂保持抓取并等待接管](docs/robotlab.png)
-
-桌面按 **F** 跟随吸盘，再按一次回到全景。按住鼠标右键转动视角，滚轮缩放。可从侧面观察吸盘与箱顶是否贴合、箱底能否越过挡板。
-
-[Unity 抓取近景](docs/robotlab-detail.png) · [Blender 可编辑工位](art/ZhiZai-R6.blend) · [模型生成和验收](docs/robotics-demo.md#工位模型)
-
-## Web 配载与逐站复核
-
-为固定线路配送的配载员提供发车前复核。导入脱敏装车单，按站找出挡路箱，选择摆放顺序并导出装车清单。Unity 客户端可按方案编号读取 Web 已确认的箱位与试卸步骤，也可离线回放六箱样例。
-
-[v0.2 快速演示与分工](docs/v0.2.md) · [产品需求文档](PRD.docx) · [v0.1 验收记录](docs/验收与演示.md) · [开发与协作](docs/开发与协作.md) · [持续集成](https://github.com/ggboy38/ZhiZai/actions)
-
-![双通道装车复核](preview.png)
-
-## 运行
-
-Windows 解压完整发布包，安装 [uv](https://docs.astral.sh/uv/) 后双击 `start.cmd`。首次运行联网拉取 Python 3.12 与锁定依赖。已装好环境的电脑可离线演示。打开 http://127.0.0.1:8765/ ，关闭命令行窗口即可停止。若更新了代码，先运行下方同步命令。
-
-跨平台命令行在项目根目录执行
-
-```sh
-uv sync --locked --python 3.12
-uv run --locked python start.py
+```powershell
+adb devices
+adb install -r ..\交付\智载示教工作站-v2试点\ZhiZai-Studio.apk
+pwsh -File ./checks/connect-pico.ps1 -OperatorId operator01
 ```
 
-若 8765 已占用，改用 `uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8766` 并访问对应端口。接口页面为 `/docs`。
+先启动电脑端服务并关闭头显应用，再运行上述命令。脚本配置 USB 反向端口、写入操作者代号并读回核对。换人时更换代号重新运行脚本。每次拔线重连需要恢复端口。脚本通过后，在头显打开 ZhiZai Studio。首次使用先松开握持与扳机，右手射线点按钮。握住右侧握键控制末端，移动手柄控制位置，转腕调整姿态。松开可换手位，工件保持吸附。左手握住进入 0.1 倍精调。握持时扣右扳机一次抓取，松键再握后移动，再扣一次释放。对准时注意 XYZ 偏差及角度。拒抓或碰撞后松开按钮并重新握持。追踪恢复后松键，点 PAUSE 继续，再握持。长按扳机不重复触发。取放区域和手柄反馈须在真机确认。
 
-## 开始复核
+正式采集需使用独立操作者代号，默认 local 的记录会保留并标记 UNASSIGNED_OPERATOR，不能审核通过。手工配置时，在应用的 files/studio/settings.json 写入以下内容并重启。probeViews 可设为 0、1、2，默认关闭。非零时额外记录低分辨率的实时性能探针，约每秒五次，文件只在设备的 .probe 目录。同步读回可能造成卡顿，仅作性能实验，不作为训练相机数据。
 
-1. 默认打开双通道样例。选“按站倒序”，核对挪箱、重心及各通道箱序。
-2. 选择“导入与编辑”，切换六箱算例，或下载 [CSV 模板](web/route.csv)。从车厢前壁向尾门逐箱填写，通道相互独立。文件使用 UTF-8、英文逗号、固定表头，不含引号或空行。
-3. 输入车厢参数，点击“检查订单并预演”。拖动旋转车厢，滚轮缩放，选择门店跳至该站第一步，前后逐步查看动作。
-4. 确认方案后下载 CSV。计划保存在本机 plans.sqlite，清单首列为内容编号。清单中距离为货箱前端距前壁的距离。凭编号在 `/api/plans/{id}` 回查。
+```json
+{"endpoint":"http://127.0.0.1:8765","operator_id":"operator01","probeViews":0}
+```
 
-仅限本机验证。按固定通道、单层、整单装入和原位放回建模。体积利用率在同车同货的顺序对比中固定。需另行确认现场通行间隙、固定和轴荷。企业订单、数据库、账号信息和真实地址不得提交到公开仓库。
+桌面键盘 F 取任务，T 切换，R 正式采集，WASD 水平，E/Q 上下，I/K、L/J、O/U 旋转，左 Shift 微调，空格切换吸取释放，P 暂停，Esc 两次中止，B 回放。桌面记录不能证明头显体验。
+
+## 构建与重放
+
+- Windows 工程 `unity` 用 Unity 2022.3.62f1。执行编辑器菜单 ZhiZai / Build Windows，或批处理 `-executeMethod ZhiZaiBuild.Windows`。构建前会跑四类任务及逐步回放。
+- Android 使用独立暂存工程。PowerShell 7 调用 `./checks/prepare-pico.ps1 -SourceXRProject <已配置PICO的工程> -TargetProject <新的暂存目录>`。在暂存工程使用匹配 Android ARM64 运行库的 Unity 2022.3.62f1c1，执行 `-buildTarget Android -executeMethod ZhiZaiBuild.CoursePico`。SDK 和 Loader 需自行配置，仓库不含第三方 SDK。
+- Blender 5.2.2 后台执行 `blender --background --factory-startup --python-exit-code 1 --python tools/blender_cell.py`。更新 Industrial.bytes 后复测模型，并核对 local-data/industrial 下的源文件与 art 内的发布源一致。
+- 干净工程无本机示教数据。可在 Windows 版构建后运行以下命令生成脚本验证集。需要可用的图形设备、FFmpeg 和 H.264 编码器。
+
+```powershell
+$here = (Get-Location).Path
+$env:UV_PROJECT_ENVIRONMENT = '.studio-env'
+uv sync --locked
+Start-Process -WindowStyle Hidden -Wait -FilePath .\unity\dist\Windows\ZhiZai.exe -ArgumentList "-batchmode -fixtures `"$here\local-data\studio\samples`""
+uv run --locked python -m app.media --import-dir local-data/studio/samples
+uv run --locked pytest -q
+```
+
+[接口说明](http://127.0.0.1:8765/docs) · [采集与验收记录](docs/验收.md) · [导出与复查](docs/数据交付.md)
+
+本版适用于受控的本机试点。没有多人登录和权限隔离。禁止将服务转发到公共网络。项目使用去标识化编号。运行数据与本地导出包不进入 Git。
