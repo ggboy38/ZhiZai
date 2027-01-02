@@ -1,18 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-if exist .venv\Scripts\python.exe goto run
-where uv >nul 2>nul
-if errorlevel 1 (
-  echo Install uv first: https://docs.astral.sh/uv/
-  pause
-  exit /b 1
+set UV_PROJECT_ENVIRONMENT=.studio-env
+if exist .studio-env\Scripts\python.exe (
+  .studio-env\Scripts\python.exe start.py
+) else (
+  uv run --locked python start.py
 )
-uv sync --locked --python 3.12
-if errorlevel 1 (
-  pause
-  exit /b 1
-)
-:run
-.venv\Scripts\python.exe start.py
 if errorlevel 1 pause

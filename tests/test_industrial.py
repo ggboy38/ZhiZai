@@ -11,7 +11,7 @@ MODEL = Path(__file__).resolve().parents[1] / "unity/Assets/Resources/Industrial
 VERTEX = struct.Struct("<3f3b6B")
 
 
-def read_meshes(model=MODEL, parts=10):
+def read_meshes(model=MODEL, parts=13):
     data = io.BytesIO(model.read_bytes())
     assert data.read(8) == struct.pack("<4sI", b"ZZM1", parts)
     for _ in range(parts):
@@ -26,13 +26,6 @@ def read_meshes(model=MODEL, parts=10):
     assert not data.read()
 
 
-def test_direct_workshop_geometry():
-    meshes = list(read_meshes(MODEL.with_name("VrDock.bytes"), 2))
-    assert [name for name, _, _ in meshes] == ["Liner", "Workshop"]
-    assert sum(len(idx) // 3 for _, _, idx in meshes) < 18000
-    assert all(math.isfinite(x) for _, pts, _ in meshes for v in pts for x in v[:3])
-
-
 def test_cell_units_and_limits():
     bounds = {}
     triangles = 0
@@ -41,7 +34,21 @@ def test_cell_units_and_limits():
         assert all(math.isfinite(x) for v in vertices for x in v[:3])
         triangles += len(indices) // 3
         bounds[name] = [(min(c), max(c)) for c in list(zip(*vertices, strict=True))[:3]]
-    assert set(bounds) == {"J1", "J2", "J3", "J4", "J5", "J6", "Cell", "Carton", "Barrier", "Room"}
+    assert set(bounds) == {
+        "J1",
+        "J2",
+        "J3",
+        "J4",
+        "J5",
+        "J6",
+        "Pack",
+        "Lid",
+        "Plate",
+        "Cell",
+        "Carton",
+        "Barrier",
+        "Room",
+    }
     assert triangles < 80000
     assert MODEL.stat().st_size < 2 * 1024**2
     assert bounds["J1"][1] == pytest.approx((0, 0.218), abs=0.002)
@@ -49,7 +56,13 @@ def test_cell_units_and_limits():
     for key, length in [("J2", 0.43), ("J3", 0.4)]:
         assert length - 0.03 <= bounds[key][2][1] <= length
     assert bounds["J6"][1][0] == pytest.approx(-0.12, abs=0.0001)
-    for key, size in [("Carton", (0.16, 0.12, 0.20)), ("Barrier", (0.04, 0.24, 0.20))]:
+    for key, size in [
+        ("Carton", (0.16, 0.12, 0.20)),
+        ("Plate", (0.18, 0.012, 0.14)),
+        ("Lid", (0.16, 0.065, 0.14)),
+        ("Pack", (0.14, 0.078, 0.18)),
+        ("Barrier", (0.04, 0.24, 0.20)),
+    ]:
         assert [hi - lo for lo, hi in bounds[key]] == pytest.approx(size, abs=0.001)
 
 

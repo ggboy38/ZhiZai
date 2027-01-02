@@ -287,6 +287,39 @@ def arm():
     cyl((10, 0, -88), 4.6, 9, "copper", "x", n=8)
     tube([(14, 0, -88), (17, 0, -84), (17, 0, -62), (16, 0, -46)], 2, "blue")
 
+    # Wrist camera bracket and optical housing, relative to flange.
+    box((27, 0, -41), (34, 15, 5), "iron", 1)
+    box((45, 0, -48), (23, 35, 18), "boot", 2)
+    cyl((45, 0, -59), 9, 5, "nickel", b=0.4)
+    cyl((45, 0, -62), 7, 2, "screen", b=0.3)
+    tube([(47, 12, -43), (42, 24, -32), (30, 24, -9), (14, 10, -4)], 2, "carbon")
+
+
+def workpieces():
+    for name, w, d, h, body, cap in [
+        ("Pack", 140, 180, 78, "blue", "white"),
+        ("Lid", 160, 140, 65, "teal", "paint"),
+        ("Plate", 180, 140, 12, "iron", "nickel"),
+    ]:
+        start(name)
+        top = h / 2
+        lip = 2 if name == "Plate" else 9
+        box((0, 0, -lip / 2), (w - 2, d - 2, h - lip), body, min(3, lip / 2))
+        box((0, 0, top - lip / 2), (w, d, lip), cap, min(2, lip / 3))
+        if name == "Plate":
+            for x in (-w / 2 + 11, w / 2 - 11):
+                for y in (-d / 2 + 11, d / 2 - 11):
+                    cyl((x, y, top), 4, 0.12, "boot")
+                    cyl((x, y, top + 0.06), 2, 0.12, "iron")
+        else:
+            box((0, -d / 2 + 0.8, -4), (w * 0.65, 0.5, 26), "white")
+            text((0, -d / 2 + 0.45, -3), "STUDIO   /   " + name.upper(), 7, "carbon")
+            for x in (-44, 44):
+                box((x, -d / 2 + 0.2, top - lip), (20, 0.5, 12), "sign", 0.2)
+        box((0, d / 2 - 9, top + 0.05), (w * 0.66, 9, 0.1), "blue")
+        for j in range(3):
+            box((-w / 2 + 10 + j * 4, -d / 2 + 14, top + 0.05), (2, 11, 0.1), "ink")
+
 
 def package():
     start("Carton")
@@ -602,6 +635,8 @@ def frame():
         a.location = offsets[i]
         a.rotation_mode = "QUATERNION"
         a.rotation_quaternion = Quaternion(dirs[i], q[i])
+    for name, px, pz in [("Pack", -0.46, 0.039), ("Lid", -0.25, 0.0325), ("Plate", 0.47, 0.006)]:
+        axes[name].location = (px, 0.55, pz)
     axes["Barrier"].location = (0, 0.4, 0)
     axes["Carton"].location = (x, y, z - 0.06)
     other = axes["Carton"].copy()
@@ -688,6 +723,7 @@ def render():
 
 arm()
 package()
+workpieces()
 guard()
 table()
 workshop()

@@ -67,7 +67,7 @@ public static class ZhiZaiBuild
         EditorBuildSettings.AddConfigObject("Unity.XR.PXR.Settings", picoSettings, true);
         AssetDatabase.SaveAssets();
         PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
-        PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.zhizai.rehearsal");
+        PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.zhizai.studio");
         PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
         PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel29;
         PlayerSettings.Android.forceInternetPermission = true;
@@ -120,9 +120,9 @@ public static class ZhiZaiBuild
     {
         Check();
         Prepare();
-        PlayerSettings.productName = "ZhiZai";
+        PlayerSettings.productName = "ZhiZai Studio";
         PlayerSettings.companyName = "ZhiZai";
-        PlayerSettings.bundleVersion = "1.0.0";
+        PlayerSettings.bundleVersion = "2.0.0";
         PlayerSettings.defaultScreenWidth = 1366;
         PlayerSettings.defaultScreenHeight = 768;
         PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
@@ -136,23 +136,7 @@ public static class ZhiZaiBuild
     [MenuItem("ZhiZai/Check Offline Replay")]
     public static void Check()
     {
-        ZhiZai.Robotics.RobotTest.Basics();
-        DockCheck.Run();
-        var data = PlanSnapshot.Parse(File.ReadAllText("Assets/Resources/SixBox.json"));
-        var replay = new Replay(data);
-        if (replay.Count != 8 || Math.Abs(data.plan.offset - 17.5f) > .001f)
-            throw new BuildFailedException("Offline fixture metrics did not match.");
-        replay.NextStop();
-        replay.NextStop();
-        if (replay.Step != 3 || replay.Current.code != "F" || replay.Contains("F"))
-            throw new BuildFailedException("Stop 2 did not move F aside.");
-        replay.SetStep(6);
-        if (!replay.Contains("F") || replay.Contains("C") || replay.Contains("D"))
-            throw new BuildFailedException("Stop 2 did not restore F.");
-        replay.SetStep(0);
-        if (!replay.Contains("F") || !replay.Contains("C"))
-            throw new BuildFailedException("Reset did not restore cargo.");
-        Debug.Log("ZHIZAI_REPLAY_OK stop 2 / F remove and restore / full reset");
+        ZhiZai.Robotics.StudioCheck.Run();
     }
 }
 
@@ -164,7 +148,7 @@ public sealed class PICODevelopmentManifest : IPostGenerateGradleAndroidProject
     public void OnPostGenerateGradleAndroidProject(string path)
     {
         if (PlayerSettings.insecureHttpOption == InsecureHttpOption.NotAllowed ||
-            PlayerSettings.GetApplicationIdentifier(NamedBuildTarget.Android) != "com.zhizai.rehearsal")
+            PlayerSettings.GetApplicationIdentifier(NamedBuildTarget.Android) != "com.zhizai.studio")
             return;
         const string android = "http://schemas.android.com/apk/res/android";
         string file = Path.Combine(path, "src/main/AndroidManifest.xml");

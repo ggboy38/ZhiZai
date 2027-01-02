@@ -5,192 +5,205 @@ using UnityEngine;
 
 namespace ZhiZai.Robotics
 {
-    [Serializable] public sealed class Frame
+    public enum Phase { Ready, Manual, Replay, Paused, Success, Failed }
+
+    [Serializable] public sealed class State
     {
-        public int tick;
-        public string op, fault, held, owner;
-        public float[] q, tcp, command, cargo;
+        public float[] q, tcp, cargo;
+        public bool held;
         public static float[] Pack(Pose p) => new[]{p.position.x,p.position.y,p.position.z,
             p.rotation.x,p.rotation.y,p.rotation.z,p.rotation.w};
-        public static Pose Read(float[] a)
+        public static Pose PoseOf(float[] a) => new Pose(new Vector3(a[0],a[1],a[2]),
+            new Quaternion(a[3],a[4],a[5],a[6]));
+        public State(Cell cell)
         {
-            if (a==null || a.Length!=7 || Array.Exists(a,x=>!(Mathf.Abs(x)<3)))
-                throw new FormatException("BAD_POSE");
-            var r=new Quaternion(a[3],a[4],a[5],a[6]);
-            if (Mathf.Abs(Quaternion.Dot(r,r)-1)>.001f) throw new FormatException("BAD_ROTATION");
-            return new Pose(new Vector3(a[0],a[1],a[2]),r);
+            q=cell.joints;
+            tcp=Pack(cell.tool);
+            cargo=Pack(cell.current.pose);
+            held=cell.holding;
         }
-        static bool Same(float[] a,float[] b)
-        {
-            if (a==null || b==null || a.Length!=b.Length) return false;
-            for(int i=0;i<a.Length;i++) if (!(Mathf.Abs(a[i]-b[i])<.0002f)) return false;
-            return true;
-        }
-        public bool Matches(Frame f) => f.held==held && f.fault==fault &&
-            Same(f.q,q) && Same(f.tcp,tcp) && Same(f.cargo,cargo);
     }
-
-    [Serializable] public sealed class Result
+    [Serializable] public sealed class Frame
     {
-        public string id, plan_id, layout, version, mode, reason;
-        public int ticks, blocks, placed, takeovers;
-        public float path_m;
-        public bool success;
+        public int step, input_seq;
+        public double time, input_time;
+        public bool grip, trigger, fine, tracked;
+        public float[] hand,command;
+        public string op,owner,fault;
+        public State after;
     }
-
+    [Serializable] public sealed class Marker
+    {
+        public int step;
+        public double time;
+        public string name;
+    }
     [Serializable] public sealed class Clip
     {
-        public Result result;
+        public string id,source,operator_id,mode,outcome;
+        public Job task;
+        public State initial;
         public List<Frame> frames=new List<Frame>();
+        public List<Marker> events=new List<Marker>();
+        public State Before(int i)=>i==0?initial:frames[i-1].after;
     }
-
-    public enum Phase { Ready, Manual, Auto, Assist, Replay, Paused, Success, Failed }
-
     public sealed class Session
     {
-        public const int MaxTicks=5400;
         public readonly Cell cell;
-        public readonly string plan;
-        public Phase phase {get; private set;}
-        public string status {get; private set;}="READY";
-        public Clip clip {get; private set;}
-        public Action<Clip> finished;
-        public int ticks => clip?.result.ticks ?? 0;
-        public bool running => phase==Phase.Manual || phase==Phase.Replay || phase==Phase.Auto;
+        public readonly Clip clip;
         public readonly Clutch clutch=new Clutch();
-        Phase previous;
-        Clip replay;
-
-        public Session(Cell c,string key) {cell=c;plan=key;}
-
-        public void Reset()
+        public Phase phase=Phase.Manual;
+        public string status="READY";
+        bool rejected;
+        public Session(Job task,string mode,string source,string actor)
         {
-            if (clip!=null && phase!=Phase.Success && phase!=Phase.Failed) End("ABORTED");
-            clutch.Release();
-            cell.Reset(); clip=replay=null; phase=Phase.Ready; status="READY";
+            cell=new Cell(task);
+            clip=new Clip {id=Guid.NewGuid().ToString("N"),task=task,mode=mode,source=source,
+                operator_id=actor,initial=new State(cell),outcome="open"};
         }
-
-        public void Begin(string mode)
+        public void Mark(string name)
         {
-            if (phase!=Phase.Ready) return;
-            clip=new Clip { result=new Result {
-                id=Guid.NewGuid().ToString("N"),plan_id=plan,layout=cell.layout,
-                version=cell.config.version,mode=mode,reason=""
-            }};
-            phase=mode=="replay" ? Phase.Replay : mode=="auto" ? Phase.Auto : Phase.Manual;
-            status="RUNNING";
+            clip.events.Add(new Marker {name=name,step=clip.frames.Count,time=Time.realtimeSinceStartupAsDouble});
         }
-
-        public void Pause(bool resume=false)
+        public void Pause(string reason)
         {
-            clutch.Release();
-            if (resume && phase==Phase.Paused) {phase=previous;status="RESUMED";}
-            else if (running) {previous=phase;phase=Phase.Paused;status="PAUSED";}
+            if(phase!=Phase.Manual)return;
+            Mark(reason);clutch.Release();phase=Phase.Paused;status=reason;
         }
-
-        internal void NeedHelp()
+        public void Resume()
         {
-            if(phase!=Phase.Auto)return;
-            status="NO_VALID_ROUTE";phase=Phase.Assist;clutch.Release();
+            if(phase!=Phase.Paused)return;
+            Mark("resume");clutch.Release();phase=Phase.Manual;status="RESUMED";
         }
-
-        public void Take(string mode)
+        public void End(string outcome)
         {
-            if (phase!=Phase.Auto && phase!=Phase.Assist &&
-                !(phase==Phase.Paused && previous==Phase.Auto)) return;
-            phase=Phase.Manual; clutch.Release(); status="MANUAL";
-            clip.result.mode=mode;
-            clip.result.takeovers++;
+            if(clip.outcome!="open")return;
+            clip.outcome=outcome;
+            phase=cell.done?Phase.Success:Phase.Failed;
+            status=outcome;
+            Mark(outcome);
         }
-
-        public void Stop()
+        public void Step(Frame f,string op,Pose target)
         {
-            if (running || phase==Phase.Assist || phase==Phase.Paused)
-                End(phase==Phase.Assist ? status : "STOPPED");
-        }
-
-        void End(string error)
-        {
-            phase=error==null ? Phase.Success : Phase.Failed;
-            clutch.Release();
-            status=error??"PLACEMENT VERIFIED";
-            clip.result.success=error==null;
-            clip.result.reason=error??"";
-            finished?.Invoke(clip);
-        }
-
-        public void Play(Clip source)
-        {
-            var r=source?.result;
-            if (r==null || !r.success || source.frames==null || r.ticks!=source.frames.Count ||
-                r.ticks<1 || r.ticks>MaxTicks || r.layout!=cell.layout ||
-                r.version!=cell.config.version || r.plan_id!=plan) throw new FormatException("WRONG_CLIP");
-            for(int i=0;i<r.ticks;i++)
+            if(phase!=Phase.Manual)throw new InvalidOperationException("Inactive session");
+            f.step=clip.frames.Count;
+            f.time=Time.realtimeSinceStartupAsDouble;
+            f.command=State.Pack(target);
+            f.op=op;
+            string error;
+            switch(op)
             {
-                Frame f=source.frames[i];
-                if (f==null || f.tick!=i || !Arm.Legal(f.q) ||
-                    (f.op!="hold" && f.op!="move" && f.op!="close" && f.op!="open"))
-                    throw new FormatException("BAD_FRAME");
-                Frame.Read(f.command); Frame.Read(f.tcp);
-            }
-            Reset();
-            replay=source; Begin("replay");
-        }
-
-        public void Advance(string op,Pose target)
-        {
-            if (!running) return;
-            if (ticks>=MaxTicks) { End("TIME_LIMIT"); return; }
-            var r=clip.result;
-            Frame expected=null;
-            if (phase==Phase.Replay)
-            {
-                expected=replay.frames[ticks]; target=Frame.Read(expected.command); op=expected.op;
-            }
-            string err=null;
-            switch (op)
-            {
-                case "move": err=cell.Move(target); break;
+                case "move": error=cell.Move(target);break;
+                case "hold": error=null;break;
                 case "close": case "open":
-                    err=(op=="close")==cell.holding ? "GRIP_STATE" : cell.Toggle();
-                    break;
-                case "hold": break;
-                default: End("BAD_COMMAND"); return;
+                    error=(op=="open")!=cell.holding?"GRIP_STATE":cell.Toggle();break;
+                default:throw new ArgumentException(op);
             }
-            cell.Tick();
-            var cargo=new float[cell.items.Length*7];
-            for(int i=0;i<cell.items.Length;i++)
-                Frame.Pack(cell.items[i].pose).CopyTo(cargo,i*7);
-            var f=new Frame {tick=r.ticks++,command=Frame.Pack(target),q=cell.joints,
-                tcp=Frame.Pack(cell.tool),held=cell.holding?cell.current.code:"",
-                op=op,fault=err??"",cargo=cargo,owner=phase==Phase.Auto?"auto":r.mode};
+            f.after=new State(cell);
+            if(error!=null)
+            {
+                if(op=="close"||op=="open")rejected=true;
+                f.fault=error;
+                status=error;
+                clutch.Release();
+            }
+            else
+            {
+                f.fault=string.Empty;
+                if(op!="hold")status=cell.holding?"HELD":"FREE";
+            }
             clip.frames.Add(f);
-            r.placed=cell.index; r.path_m=cell.distance;
-            if (err!=null) {r.blocks++; status=err; clutch.Release();}
-            else if (op!="hold") status="OK";
-            if (expected!=null && (!expected.Matches(f) || cell.done!=(ticks==replay.frames.Count)))
-            { End("REPLAY_DIVERGED");return; }
-            if (err!=null && phase==Phase.Auto) phase=Phase.Assist;
-            if (cell.done) End(null);
+            if(cell.done)End(rejected?"corrected":"success");
+            else if(clip.frames.Count>=5400)End("failed");
         }
     }
 
-    public static class Archive
+    public static class StudioCheck
     {
-        public static string Root => Path.Combine(Application.persistentDataPath,"robot-cell");
-        public static string Store(Clip clip)
+        static void Require(bool test,string message)
         {
-            Directory.CreateDirectory(Root);
-            var path=Path.Combine(Root,clip.result.id+".json");
-            File.WriteAllText(path+".tmp",JsonUtility.ToJson(clip));
-            File.Move(path+".tmp",path);
-            return path;
+            if(!test)throw new InvalidOperationException("STUDIO_CHECK "+message);
         }
-
-        public static Clip Read(string file)
+        public static Clip Exercise(Job j)
         {
-            if (new FileInfo(file).Length>12000000) throw new FormatException("SIZE_LIMIT");
-            return JsonUtility.FromJson<Clip>(File.ReadAllText(file));
+            var s=new Session(j,"formal","script","regression");
+            var c=s.cell;
+            void Act(string op,Pose pose,string expected="")
+            {
+                s.Step(new Frame{owner="script",input_seq=s.clip.frames.Count,trigger=op=="close"||op=="open"},op,pose);
+                Require(s.clip.frames[s.clip.frames.Count-1].fault==expected,j.id+" "+s.status+" "+pose.position);
+            }
+            void Move(Vector3 p,Quaternion r)
+            {
+                for(int n=0;n<300;n++)
+                {
+                    if(Vector3.Distance(c.tool.position,p)<.00008f && Quaternion.Angle(c.tool.rotation,r)<.08f)return;
+                    Act("move",new Pose(Vector3.MoveTowards(c.tool.position,p,.008f),
+                        Quaternion.RotateTowards(c.tool.rotation,r,1.6f)));
+                }
+                throw new InvalidOperationException("Jog limit");
+            }
+            var flat=Quaternion.identity;
+            var pick=c.Dock.position;
+            var high=new Vector3(pick.x,.385f,pick.z);
+            Move(high,flat);
+            if(j.kind=="correct")
+            {
+                Move(pick+Vector3.up*.009f,Quaternion.Euler(10,0,0));
+                Act("close",c.tool,"ALIGN_CUP");
+                Require(!c.holding,"false attachment");
+                Move(pick+Vector3.up*.009f,flat);
+            }
+            Move(pick,flat);
+            Act("close",c.tool);
+            if(j.barrier)
+            {
+                Move(new Vector3(pick.x,.19f,pick.z),flat);
+                var old=c.tool;
+                Act("move",new Pose(new Vector3(0,.19f,pick.z),flat));
+                for(int n=0;n<100 && s.clip.frames[s.clip.frames.Count-1].fault=="";n++)
+                {
+                    old=c.tool;
+                    s.Step(new Frame{owner="script",input_seq=s.clip.frames.Count},"move",
+                        new Pose(Vector3.MoveTowards(old.position,new Vector3(0,.19f,pick.z),.006f),flat));
+                }
+                Require(s.status=="PAYLOAD_BARRIER" && old.position==c.tool.position,"blocked drift "+s.status);
+            }
+            Move(high,flat);
+            var end=c.Dock;
+            Move(new Vector3(end.position.x,.385f,end.position.z),flat);
+            if(j.kind=="orient")
+            {
+                Move(end.position,flat);
+                Act("open",c.tool,"ALIGN_SLOT");
+                Move(end.position+Vector3.up*.06f,flat);
+            }
+            Move(end.position+Vector3.up*.06f,end.rotation);
+            Move(end.position,end.rotation);
+            Act("open",c.tool);
+            Require(c.done && !c.holding,"release");
+            return s.clip;
+        }
+        public static void Run()
+        {
+            IndustrialModel.Load();
+            for(int i=0;i<4;i++)
+            {
+                var job=Job.Sample(i);
+                var a=Exercise(job);
+                var b=new Session(job,"formal","script","regression");
+                b.Pause("tracking_lost");
+                b.Resume();
+                foreach(var f in a.frames)
+                {
+                    b.Step(new Frame{owner="script"},f.op,State.PoseOf(f.command));
+                    var replay=b.clip.frames[f.step];
+                    Require(f.fault==replay.fault && f.after.held==replay.after.held &&
+                        Vector3.Distance(State.PoseOf(f.after.cargo).position,b.cell.current.pose.position)<.0001f,"replay");
+                }
+                Require(b.cell.done,"terminal");
+                Debug.Log("STUDIO_OK "+job.id+" "+a.frames.Count);
+            }
         }
     }
 }

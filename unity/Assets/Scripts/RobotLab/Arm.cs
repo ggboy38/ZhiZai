@@ -82,7 +82,7 @@ namespace ZhiZai.Robotics
             var delta=hand.rotation*Quaternion.Inverse(handStart.rotation);
             filtered.position=Vector3.Lerp(filtered.position,
                 toolStart.position+(hand.position-handStart.position)*gain,.42f);
-            filtered.rotation=Quaternion.Slerp(filtered.rotation,delta*toolStart.rotation,.42f);
+            filtered.rotation=Quaternion.Slerp(filtered.rotation,Quaternion.Slerp(Quaternion.identity,delta,gain)*toolStart.rotation,.42f);
             return filtered;
         }
     }
